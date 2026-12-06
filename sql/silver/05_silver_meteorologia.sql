@@ -49,3 +49,10 @@ JOIN estaciones e ON e.indicativo = o.indicativo
 WHERE d.codigo_provincia <> 0  -- AEMET solo cubre España
 GROUP BY d.distrito_id, o.fecha
 ORDER BY d.distrito_id, o.fecha;
+
+-- Descripción de la tabla: se ve en la web y en cualquier cliente SQL.
+COMMENT ON TABLE silver.silver_meteorologia IS 'Tiempo de cada distrito español y día: el de la estación AEMET más cercana que lo midió';
+COMMENT ON COLUMN silver.silver_meteorologia.distrito_id IS 'Distrito (silver_distritos)';
+COMMENT ON COLUMN silver.silver_meteorologia.fecha IS 'Día';
+COMMENT ON COLUMN silver.silver_meteorologia.temperatura_media_c IS 'Temperatura media del día en grados C';
+COMMENT ON COLUMN silver.silver_meteorologia.precipitacion_mm IS 'Lluvia del día en mm (inapreciable = 0)';

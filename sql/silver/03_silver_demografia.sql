@@ -14,6 +14,14 @@ JOIN silver.silver_distritos d ON d.codigo_distrito_mitma = s.codigo_distrito_mi
 GROUP BY d.distrito_id
 ORDER BY d.distrito_id;
 
+-- Descripción de la tabla: se ve en la web y en cualquier cliente SQL.
+COMMENT ON TABLE silver.silver_demografia IS 'Población de cada distrito y año: suma de sus secciones censales (INE)';
+COMMENT ON COLUMN silver.silver_demografia.distrito_id IS 'Distrito (silver_distritos)';
+COMMENT ON COLUMN silver.silver_demografia.anio IS 'Año del censo';
+COMMENT ON COLUMN silver.silver_demografia.poblacion IS 'Personas empadronadas';
+COMMENT ON COLUMN silver.silver_demografia.poblacion_mujeres IS 'Mujeres';
+COMMENT ON COLUMN silver.silver_demografia.poblacion_extranjera IS 'Personas de nacionalidad extranjera';
+
 -- Descartes: secciones a las que no se ha podido dar distrito.
 DELETE FROM control.descartes WHERE tabla = 'silver_demografia';
 INSERT INTO control.descartes

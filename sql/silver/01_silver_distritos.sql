@@ -53,6 +53,17 @@ LEFT JOIN bronze.nombres_distritos n ON n.ID = z.ID
 WHERE z.ID NOT IN (SELECT codigo FROM comunales)
 ORDER BY z.ID;
 
+-- Descripción de la tabla: se ve en la web y en cualquier cliente SQL.
+COMMENT ON TABLE silver.silver_distritos IS 'Un distrito MITMA por fila. Centro de la estrella: todas las tablas apuntan aquí con distrito_id';
+COMMENT ON COLUMN silver.silver_distritos.distrito_id IS 'Número propio del distrito (orden por código MITMA). Clave de todas las tablas';
+COMMENT ON COLUMN silver.silver_distritos.codigo_distrito_mitma IS 'Código del distrito en MITMA';
+COMMENT ON COLUMN silver.silver_distritos.nombre_distrito IS 'Nombre MITMA. En Francia y Portugal, el propio código (MITMA no publica nombre)';
+COMMENT ON COLUMN silver.silver_distritos.codigo_municipio_mitma IS 'Municipio MITMA al que pertenece';
+COMMENT ON COLUMN silver.silver_distritos.codigo_gau_mitma IS 'Gran área urbana MITMA a la que pertenece';
+COMMENT ON COLUMN silver.silver_distritos.codigo_provincia IS 'Provincia INE (2 primeros dígitos del municipio). 0 = Francia o Portugal';
+COMMENT ON COLUMN silver.silver_distritos.centroide IS 'Centro del polígono, en metros (ETRS89 / UTM 30N)';
+COMMENT ON COLUMN silver.silver_distritos.superficie_km2 IS 'Superficie del polígono en km2';
+
 -- Lo que se queda fuera, apuntado en control.descartes.
 DELETE FROM control.descartes WHERE tabla = 'silver_distritos';
 INSERT INTO control.descartes

@@ -38,16 +38,29 @@ class Workbench:
     def tables(self):
         with self.lock:
             # Tables are listed as esquema.tabla, the way they are written in a query.
-            names = [schema + '.' + table for schema, table in self.con.execute('''SELECT table_schema,table_name
-                FROM information_schema.tables WHERE table_catalog='lake'
-                ORDER BY table_schema,table_name''').fetchall()]
-            counts = {name: self.con.execute(f'SELECT count(*) FROM {name}').fetchall()[0][0] for name in names}
-            columns = self.con.execute('''SELECT table_schema || '.' || table_name,column_name,data_type
-                FROM information_schema.columns WHERE table_catalog='lake'
-                ORDER BY table_schema,table_name,ordinal_position''').fetchall()
-        return {'tables': [{'name': name, 'rows': int(counts[name]),
-                            'columns': [{'name': col, 'type': kind} for t, col, kind in columns if t == name]}
-                           for name in names]}
+            # The descriptions are the COMMENT ON of each sql/ file.
+            tables = self.con.execute('''SELECT schema_name || '.' || table_name, coalesce(comment, '')
+                FROM duckdb_tables() WHERE database_name='lake'
+                ORDER BY schema_name,table_name''').fetchall()
+            counts = {name: self.con.execute(f'SELECT count(*) FROM {name}').fetchall()[0][0] for name, _ in tables}
+            columns = self.con.execute('''SELECT schema_name || '.' || table_name,column_name,data_type,
+                    coalesce(comment, '')
+                FROM duckdb_columns() WHERE database_name='lake'
+                ORDER BY schema_name,table_name,column_index''').fetchall()
+        return {'tables': [{'name': name, 'rows': int(counts[name]), 'comment': comment,
+                            'columns': [{'name': col, 'type': kind, 'comment': note}
+                                        for t, col, kind, note in columns if t == name]}
+                           for name, comment in tables]}
+
+    def saved_queries(self):
+        """Queries of sql/consultas: first comment line = title, the next ones = description."""
+        queries = []
+        for path in sorted((ROOT / 'sql/consultas').glob('*.sql')):
+            sql = path.read_text(encoding='utf-8')
+            notes = [line[2:].strip() for line in sql.splitlines() if line.startswith('--')]
+            queries.append({'file': path.name, 'title': notes[0] if notes else path.stem,
+                            'description': ' '.join(notes[1:3]), 'sql': sql})
+        return {'queries': queries}
 
     def query(self, sql, limit):
         if not isinstance(sql, str) or not sql.strip() or len(sql) > 100_000:
@@ -65,6 +78,8 @@ class Workbench:
             timer = threading.Timer(self.timeout, self.con.interrupt)
             timer.daemon = True
             timer.start()
+            if str(statements[0].type).split('.')[-1] == 'SELECT':
+                sql = self.readable_geometries(statements[0].query)
             cursor = self.con.execute(sql)
             names = [column[0] for column in cursor.description]
             kinds = [str(column[1]) for column in cursor.description]
@@ -78,6 +93,17 @@ class Workbench:
                 timer.cancel()
                 timer.join()
             self.lock.release()
+
+    def readable_geometries(self, sql):
+        """GEOMETRY columns arrive as binary (WKB): they are shown as text, e.g. POINT (500123 4700456)."""
+        sql = sql.strip().rstrip(';')
+        geometries = [name for name, kind, *_ in self.con.execute('DESCRIBE ' + sql).fetchall()
+                      if kind.startswith('GEOMETRY')]
+        if not geometries:
+            return sql
+        replace = ', '.join(f'ST_AsText("{name}") AS "{name}"' for name in geometries)
+        # The query goes on its own lines so that a final -- comment cannot swallow the parenthesis.
+        return f'SELECT * REPLACE ({replace}) FROM (\n{sql}\n)'
 
     def close(self):
         self.con.close()
@@ -115,6 +141,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(200, (ROOT / 'web/index.html').read_text(encoding='utf-8'), 'text/html; charset=utf-8')
             elif self.path == '/api/tables':
                 self.reply(200, self.server.workbench.tables())
+            elif self.path == '/api/consultas':
+                self.reply(200, self.server.workbench.saved_queries())
             else:
                 self.reply(404, {'error': 'Ruta no encontrada.'})
         except Exception as error:

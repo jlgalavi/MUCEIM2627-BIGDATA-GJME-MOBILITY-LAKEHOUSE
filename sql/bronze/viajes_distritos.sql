@@ -23,3 +23,6 @@ DELETE FROM bronze.viajes_distritos WHERE fecha = '$dia';
 
 INSERT INTO bronze.viajes_distritos
 SELECT * FROM fichero_del_dia;
+
+-- Descripción de la tabla: se ve en la web y en cualquier cliente SQL.
+COMMENT ON TABLE bronze.viajes_distritos IS 'MITMA: viajes por hora entre distritos, partidos por perfil del viajero (todo texto, tal cual)';

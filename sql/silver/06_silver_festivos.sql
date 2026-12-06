@@ -13,3 +13,9 @@ FROM bronze.calendario_festivos c
 JOIN silver.silver_distritos d ON d.codigo_provincia = c.codigo_provincia::INT
 WHERE c.tipo_dia IN ('Festivo Nacional', 'Festivo Autonómico')
 ORDER BY d.distrito_id, fecha;
+
+-- Descripción de la tabla: se ve en la web y en cualquier cliente SQL.
+COMMENT ON TABLE silver.silver_festivos IS 'Días festivos de cada distrito. Un día que no está aquí no es festivo';
+COMMENT ON COLUMN silver.silver_festivos.distrito_id IS 'Distrito (silver_distritos)';
+COMMENT ON COLUMN silver.silver_festivos.fecha IS 'Día festivo';
+COMMENT ON COLUMN silver.silver_festivos.tipo_festivo IS 'nacional o autonomico';

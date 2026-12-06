@@ -157,6 +157,21 @@ class LakeTest(unittest.TestCase):
                          [('silver_demografia', 1, 500.0), ('silver_distritos', 1, 0.0),
                           ('silver_viajes', 1, 3.0)])
 
+    def test_consultas_guardadas_funcionan(self):
+        # Las consultas de sql/consultas, tal como las ejecuta la web.
+        self.ejecutar('bronze', 'silver')
+        import web
+        mesa = web.Workbench(self.config)
+        try:
+            resultados = {q['file']: mesa.query(q['sql'], 1000) for q in mesa.saved_queries()['queries']}
+            # Tablas con su descripción (COMMENT ON de cada .sql).
+            descripciones = {t['name']: t['comment'] for t in mesa.tables()['tables']}
+        finally:
+            mesa.close()
+        self.assertEqual(sum(fila[2] for fila in resultados['01_reglas_silver.sql']['rows']), 0)
+        self.assertEqual(resultados['03_poblacion_cuadra.sql']['rows'], [[2000, 500.0, 2500, True]])
+        self.assertTrue(all(descripciones.values()), descripciones)
+
     def test_recargar_no_duplica(self):
         self.ejecutar('bronze', 'silver')
         self.ejecutar('bronze', 'silver', recargar=True)

@@ -5,3 +5,6 @@
 CREATE OR REPLACE TABLE bronze.poblacion_secciones AS
 SELECT *
 FROM read_csv('$datos/ine/65032.csv', delim = ';', header = true, all_varchar = true);
+
+-- Descripción de la tabla: se ve en la web y en cualquier cliente SQL.
+COMMENT ON TABLE bronze.poblacion_secciones IS 'INE 65032: población por sección censal, sexo y nacionalidad (todo texto, tal cual)';

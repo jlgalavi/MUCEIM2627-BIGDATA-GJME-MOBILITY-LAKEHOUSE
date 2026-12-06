@@ -80,6 +80,12 @@ FROM renta_distrito
 WHERE renta IS NOT NULL
 ORDER BY distrito_id;
 
+-- Descripción de la tabla: se ve en la web y en cualquier cliente SQL.
+COMMENT ON TABLE silver.silver_economia IS 'Renta de cada distrito español y año (INE), media ponderada por población';
+COMMENT ON COLUMN silver.silver_economia.distrito_id IS 'Distrito (silver_distritos)';
+COMMENT ON COLUMN silver.silver_economia.anio IS 'Año de la renta';
+COMMENT ON COLUMN silver.silver_economia.renta_neta_media_persona_eur IS 'Renta neta media por persona en euros. De sus secciones; si no hay dato, de su distrito INE o su municipio';
+
 -- Descartes y avisos: qué distritos no salen del nivel 1 y qué secciones no se han podido ponderar.
 DELETE FROM control.descartes WHERE tabla = 'silver_economia';
 INSERT INTO control.descartes

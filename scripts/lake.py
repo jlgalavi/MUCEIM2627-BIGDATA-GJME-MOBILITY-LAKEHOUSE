@@ -3,7 +3,7 @@
     python scripts/lake.py descargar   # fuentes públicas -> carpeta de datos
     python scripts/lake.py bronze      # ficheros originales -> tablas bronze (todo texto)
     python scripts/lake.py silver      # bronze -> modelo en estrella SILVER_3
-    python scripts/lake.py comprobar   # reglas de silver y lo que se ha descartado
+    python scripts/lake.py comprobar   # reglas de silver y lo que se ha descartado (sql/consultas/01 y 02)
     python scripts/lake.py ui          # abre el lake en la interfaz web de DuckDB
 
 Las transformaciones están en la carpeta sql/. Este script solo las ejecuta en orden.
@@ -160,6 +160,8 @@ def silver(config):
     con.execute('CREATE SCHEMA IF NOT EXISTS control')
     con.execute('CREATE TABLE IF NOT EXISTS control.descartes '
                 '(tabla VARCHAR, motivo VARCHAR, dia DATE, filas BIGINT, cantidad DOUBLE)')
+    con.execute("COMMENT ON TABLE control.descartes IS 'Lo que silver deja fuera: tabla, motivo, "
+                "día (si va por días), filas y cuánto suponen (personas, viajes...)'")
     anio = date.fromisoformat(config['inicio']).year
     for fichero in ('01_silver_distritos.sql', '02_secciones.sql', '03_silver_demografia.sql',
                     '04_silver_economia.sql', '05_silver_meteorologia.sql', '06_silver_festivos.sql'):
@@ -173,10 +175,10 @@ def silver(config):
 
 def comprobar(config):
     con = conectar(config, solo_lectura=True)
-    reglas = con.sql((RAIZ / 'sql/comprobaciones.sql').read_text(encoding='utf-8'))
+    # Son las dos primeras consultas guardadas: las mismas que se ven en la web.
+    reglas = con.sql((RAIZ / 'sql/consultas/01_reglas_silver.sql').read_text(encoding='utf-8'))
     reglas.show(max_rows=100)
-    con.sql('''SELECT tabla, motivo, count(dia) AS dias, sum(filas) AS filas, round(sum(cantidad)) AS cantidad
-               FROM control.descartes GROUP BY ALL ORDER BY ALL''').show(max_rows=100)
+    con.sql((RAIZ / 'sql/consultas/02_descartes.sql').read_text(encoding='utf-8')).show(max_rows=100)
     fallos = con.sql('SELECT sum(fallos) FROM reglas').fetchall()[0][0]
     con.close()
     if fallos:

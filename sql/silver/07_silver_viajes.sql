@@ -31,6 +31,13 @@ CREATE TABLE IF NOT EXISTS silver.silver_viajes (
     num_viajes          DOUBLE
 );
 
+-- Descripción de la tabla: se ve en la web y en cualquier cliente SQL.
+COMMENT ON TABLE silver.silver_viajes IS 'Tabla de hechos: viajes por hora entre dos distritos (sumados todos los perfiles de viajero)';
+COMMENT ON COLUMN silver.silver_viajes.fecha_hora IS 'Día y hora de inicio del viaje';
+COMMENT ON COLUMN silver.silver_viajes.distrito_origen_id IS 'Distrito de origen (silver_distritos)';
+COMMENT ON COLUMN silver.silver_viajes.distrito_destino_id IS 'Distrito de destino (silver_distritos)';
+COMMENT ON COLUMN silver.silver_viajes.num_viajes IS 'Número de viajes (MITMA lo da con decimales porque es una estimación)';
+
 -- Ficheros Parquet en carpetas por año / mes / día.
 ALTER TABLE silver.silver_viajes
 SET PARTITIONED BY (year(fecha_hora), month(fecha_hora), day(fecha_hora));

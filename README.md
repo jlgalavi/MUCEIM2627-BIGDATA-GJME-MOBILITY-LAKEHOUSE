@@ -27,7 +27,7 @@ scripts/web.py          web local para consultar el lake (web/index.html)
 scripts/setup.sh        prepara el entorno de Python
 sql/bronze/*.sql        una tabla bronze por fichero
 sql/silver/*.sql        una tabla silver por fichero, numerados en el orden en que se cargan
-sql/comprobaciones.sql  reglas de silver: clave única, sin NULL, el distrito existe
+sql/consultas/*.sql     consultas guardadas: reglas de silver, descartes, cuadres... (también en la web)
 tests/test_lake.py      prueba de punta a punta con datos inventados
 tests/test_web.py       la web: consultas de solo lectura, límites y errores
 ```

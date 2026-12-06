@@ -50,6 +50,18 @@ class WebTests(unittest.TestCase):
             self.workbench.con.execute('DELETE FROM bronze.viajes_distritos')
         self.assertEqual(self.workbench.query('SELECT count(*) FROM bronze.viajes_distritos', 10)['rows'], [[2]])
 
+    def test_geometries_are_shown_as_text(self):
+        result = self.workbench.query('SELECT ST_Point(1, 2) AS punto, 3 AS n;', 10)
+        self.assertEqual(result['rows'], [['POINT (1 2)', 3]])
+        # A final line comment does not break the query.
+        self.assertEqual(self.workbench.query('SELECT ST_Point(1, 2) AS p -- punto', 10)['rows'], [['POINT (1 2)']])
+
+    def test_saved_queries_have_title_and_sql(self):
+        queries = self.workbench.saved_queries()['queries']
+        self.assertTrue(queries)
+        for query in queries:
+            self.assertTrue(query['title'] and query['sql'].strip(), query['file'])
+
     def test_error_and_timeout_release_connection_for_next_query(self):
         with self.assertRaises(Exception):
             self.workbench.query('SELECT campo_inexistente FROM bronze.viajes_distritos', 10)

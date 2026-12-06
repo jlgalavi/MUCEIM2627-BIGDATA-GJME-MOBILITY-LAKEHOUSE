@@ -5,3 +5,6 @@
 CREATE OR REPLACE TABLE bronze.renta_secciones AS
 SELECT *
 FROM read_csv('$datos/ine/30824.csv', delim = ';', header = true, all_varchar = true);
+
+-- Descripción de la tabla: se ve en la web y en cualquier cliente SQL.
+COMMENT ON TABLE bronze.renta_secciones IS 'INE 30824: indicadores de renta por sección censal, distrito y municipio (todo texto, tal cual)';
