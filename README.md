@@ -1,168 +1,144 @@
-# Bronce de movilidad: guía paso a paso
+# Mobility lakehouse
 
-Cómo preparar el entorno, obtener los datos, cargar las 14 tablas bronce, exportarlas y consultarlas desde la web. El periodo de movilidad es **9–15 de marzo de 2023**.
+Lakehouse de movilidad con los datos abiertos del MITMA (viajes entre distritos), el INE
+(población y renta), AEMET (meteorología) y el calendario de festivos.
+Ahora mismo es la prueba en local: la semana del **9 al 15 de marzo de 2023**.
 
-**En este equipo el entorno y las tablas ya están preparados.** Para el uso diario puedes ir directamente a «Volver a abrir la web», al final. Para preparar otro equipo, sigue todos los pasos.
+- **DuckDB** es el motor: lee los ficheros y ejecuta el SQL.
+- **DuckLake** es el formato del lake: un catálogo (qué tablas hay y qué versión es la buena)
+  más los datos en ficheros Parquet. En local el catálogo es un fichero; más adelante será
+  Postgres (Neon) y los Parquet irán a S3.
 
-Ejecuta los comandos en una **terminal de Ubuntu o Ubuntu/WSL2**, no dentro de Python. Espera a que termine cada comando antes de continuar.
+## Capas
 
-## 1. Entrar en el proyecto
+| Capa | Qué hay | Dónde |
+|---|---|---|
+| bronze | Los ficheros originales tal cual, todo como texto | `sql/bronze/` |
+| silver | Modelo en estrella del diseño SILVER_3 del draw.io: tipos correctos, sin NULL, todo cuelga de `silver_distritos` | `sql/silver/` |
+| gold | Tablas para el dashboard (pendiente) | |
 
-Entra en la carpeta donde hayas guardado el proyecto. Por ejemplo, si está en la raíz de Ubuntu:
+Cada tabla tiene su fichero `.sql` comentado. `scripts/lake.py` solo los ejecuta en orden.
+Lo que silver deja fuera se apunta en la tabla `control.descartes`, con el motivo y cuánto es.
 
-```bash
-cd /mobility-lakehouse
+```
+config/lake.toml        fechas, carpeta de datos y carpeta del lake
+scripts/lake.py         descargar, bronze, silver, comprobar, ui
+scripts/web.py          web local para consultar el lake (web/index.html)
+scripts/setup.sh        prepara el entorno de Python
+sql/bronze/*.sql        una tabla bronze por fichero
+sql/silver/*.sql        una tabla silver por fichero, numerados en el orden en que se cargan
+sql/consultas/*.sql     consultas guardadas: reglas de silver, descartes, cuadres... (también en la web)
+tests/test_lake.py      prueba de punta a punta con datos inventados
+tests/test_web.py       la web: consultas de solo lectura, límites y errores
 ```
 
-Todos los comandos siguientes se ejecutan desde esa carpeta.
+## 1. Preparar el entorno
 
-## 2. Preparar y activar el entorno
-
-La primera vez necesitas Internet y `curl` instalado en Ubuntu. Si falta:
-
-```bash
-sudo apt update
-sudo apt install curl
-```
-
-Prepara el entorno:
+En Ubuntu o WSL2, desde la carpeta del proyecto:
 
 ```bash
 bash scripts/setup.sh
-```
-
-El script instala las dependencias y crea `.venv` con Python 3.11.17, sin cambiar el Python del sistema.
-
-Actívalo:
-
-```bash
 source .venv/bin/activate
 ```
 
-A partir de aquí puedes usar `python`. Cada vez que abras otra terminal tendrás que volver a entrar en el proyecto y activar el entorno.
+Crea `.venv` con Python 3.11.17 y DuckDB, e instala las extensiones `ducklake`, `spatial` y `ui`.
 
-## 3. Obtener los datos originales
+## 2. Datos originales
 
-```bash
-python scripts/bronze.py fetch
+Van en la carpeta `datos` de `config/lake.toml` (por defecto `../DATA`, fuera del repositorio):
+
+```
+DATA/
+  mitma/viajes/20230309_Viajes_distritos.csv.gz ...
+  mitma/zonificacion/zonificacion_distritos.{shp,shx,dbf,prj,cpg}
+  mitma/zonificacion/nombres_distritos.csv
+  mitma/zonificacion/relacion_ine_zonificacionMitma.csv
+  ine/65032.csv             población por sección censal
+  ine/30824.csv             renta por sección censal
+  aemet/inventario_estaciones.json
+  aemet/observaciones_diarias_20230309_20230315.json
+  calendario/calendario_provincias_2023.csv
 ```
 
-Se reutilizan los originales disponibles en `../DATA` y se descarga lo que falte en `data/raw`. No hace falta volver a descargar los ficheros que ya existen.
-
-Las rutas y fuentes están en `config/bronze.toml`. Si tus originales están en otra carpeta, cambia `source_dir` antes de continuar.
-
-Si faltan los JSON locales de AEMET, su descarga necesita una clave `AEMET_API_KEY` en el entorno. Con los JSON incluidos en `DATA/AEMET` no hace falta introducirla.
-
-## 4. Cargar las tablas bronce
+MITMA e INE se descargan solos (lo que ya está no se vuelve a bajar):
 
 ```bash
-python scripts/bronze.py load
+python scripts/lake.py descargar
 ```
 
-La primera carga puede tardar varios minutos. Las tablas quedan guardadas en:
+AEMET y el calendario se copian del Drive del grupo: AEMET necesita clave de la API y el
+calendario lo preparamos nosotros.
 
-- `data/lake/catalog.ducklake`: catálogo.
-- `data/lake/files`: ficheros de datos Parquet.
-
-**Conserva ambos juntos.** Si repites `load`, se omiten los ficheros ya cargados y no se duplican sus registros.
-
-## 5. Comprobar la carga
+Si el INE falla con `CERTIFICATE_VERIFY_FAILED` es porque `www.ine.es` no envía su certificado
+intermedio (FNMT «AC Componentes Informáticos»). No desactives la verificación: añade ese
+certificado a una copia de los del sistema y úsala solo para descargar.
 
 ```bash
-python scripts/bronze.py inspect --verify --limit 0
+curl -sS http://www.cert.fnmt.es/certs/ACCOMP.crt | openssl x509 -inform DER > /tmp/fnmt-accomp.pem
+openssl verify -CAfile /etc/ssl/certs/ca-certificates.crt /tmp/fnmt-accomp.pem   # debe decir OK
+cat /etc/ssl/certs/ca-certificates.crt /tmp/fnmt-accomp.pem > /tmp/ca-ine.pem
+SSL_CERT_FILE=/tmp/ca-ine.pem python scripts/lake.py descargar
 ```
 
-Debe indicar `Bronze tables: 14/14` y terminar con `VERIFIED`.
-
-Para ver una muestra desde la terminal:
+## 3. Cargar
 
 ```bash
-python scripts/bronze.py inspect --table viajes_distritos --limit 5
+python scripts/lake.py bronze      # unos 3 minutos la primera vez
+python scripts/lake.py silver      # unos 15 segundos
+python scripts/lake.py comprobar   # todas las reglas tienen que dar 0 fallos
 ```
 
-## 6. Exportar datos a CSV o Parquet (opcional)
+Los viajes se cargan día a día. En bronze, un día ya cargado se salta; con `--recargar` se
+vuelve a leer y se sustituye. Silver siempre se rehace entera. En ningún caso se duplican filas.
 
-Para exportar una tabla completa, copia este bloque entero en la terminal. El ejemplo guarda el calendario en ambos formatos:
+Cada fichero `.sql` va en una transacción: si un control falla (por ejemplo, un viaje con un
+distrito que no existe), ese fichero no deja nada a medias.
+
+El lake queda en `data/lakehouse/`: `catalogo.ducklake` y la carpeta `ficheros/`. Van juntos.
+
+## 4. Consultar
 
 ```bash
-python - <<'PY'
-import tomllib
-from pathlib import Path
-from scripts.bronze import connect
-
-config = tomllib.loads(Path("config/bronze.toml").read_text())
-Path("data/export").mkdir(parents=True, exist_ok=True)
-
-with connect(config, read_only=True) as con:
-    con.execute("""
-        COPY lake.bronze.calendario_festivos
-        TO 'data/export/calendario_festivos.csv'
-        (FORMAT CSV, HEADER, DELIMITER ';')
-    """)
-    con.execute("""
-        COPY lake.bronze.calendario_festivos
-        TO 'data/export/calendario_festivos.parquet'
-        (FORMAT PARQUET)
-    """)
-
-print("Exportaciones guardadas en data/export")
-PY
+python scripts/lake.py ui
 ```
 
-Para exportar otra tabla, sustituye `calendario_festivos` y los nombres de los ficheros de salida. Esta exportación incluye **todas las filas**; para tablas grandes es preferible Parquet.
+Abre la interfaz de DuckDB en http://localhost:4213, con el lake en solo lectura.
 
-Puedes exportar solo una selección sustituyendo una de las instrucciones `COPY` del bloque anterior por esta:
+También está la web del grupo, más sencilla, con la lista de tablas y exportación a CSV:
+
+```bash
+python scripts/web.py   # http://localhost:8765
+```
+
+Las tablas están en los esquemas `bronze`, `silver` y `control` del lake. Con el nombre completo
+(`lake.esquema.tabla`) la consulta funciona en las dos; en la web basta con `esquema.tabla`. Por ejemplo:
 
 ```sql
-COPY (
-    SELECT * FROM lake.bronze.viajes_gau WHERE fecha = '20230309'
-) TO 'data/export/viajes_gau_20230309.parquet' (FORMAT PARQUET);
-```
-
-Ese SQL se ejecuta dentro de `con.execute(...)`, no directamente en Bash ni en el editor de la web.
-
-## 7. Arrancar la interfaz web
-
-Con el entorno activado:
-
-```bash
-python scripts/web.py
-```
-
-Cuando aparezca `Bronce SQL: http://localhost:8765`, abre **http://localhost:8765** en tu navegador. En WSL2 puedes abrirlo desde Windows.
-
-Deja la terminal abierta mientras utilizas la web. Si el puerto está ocupado:
-
-```bash
-python scripts/web.py --port 8766
-```
-
-En ese caso, abre **http://localhost:8766**.
-
-## 8. Consultar y exportar desde la web
-
-Selecciona una tabla en el panel izquierdo o escribe una consulta:
-
-```sql
-SELECT *
-FROM viajes_distritos
+SELECT o.nombre_distrito AS origen, d.nombre_distrito AS destino, sum(v.num_viajes) AS viajes
+FROM lake.silver.silver_viajes v
+JOIN lake.silver.silver_distritos o ON o.distrito_id = v.distrito_origen_id
+JOIN lake.silver.silver_distritos d ON d.distrito_id = v.distrito_destino_id
+WHERE o.distrito_id <> d.distrito_id
+GROUP BY ALL
+ORDER BY viajes DESC
 LIMIT 10;
 ```
 
-Pulsa **Ejecutar consulta** o **Ctrl+Enter**. Puedes desplegar las columnas de cada tabla y pulsar una para insertarla en el editor.
+## 5. Tests
 
-**Descargar CSV** guarda las filas del resultado mostrado. La web muestra hasta 5.000 filas por consulta; para exportar una tabla completa utiliza el paso 6. Las consultas tienen un máximo de 60 segundos y el catálogo se abre en modo de solo lectura.
-
-Los campos de bronce son texto. Para sumar viajes:
-
-```sql
-SELECT fecha,
-       SUM(TRY_CAST(viajes AS DOUBLE)) AS total_viajes
-FROM viajes_gau
-GROUP BY fecha
-ORDER BY fecha;
+```bash
+python -m unittest discover tests
 ```
 
-`TRY_CAST` deja como `NULL` los valores que no se puedan convertir; esos valores no participan en la suma.
+Crean una carpeta de datos diminuta (3 distritos, un día) con el mismo formato que los
+originales y pasan bronze, silver y las reglas sobre ella.
 
-Para cerrar el servidor, vuelve a la terminal y pulsa **Ctrl+C**.
+## Decisiones de silver
+
+Están explicadas en el comentario de cada `.sql`. Las principales:
+
+- Las 49 zonas comunales (Bardenas Reales y similares) no entran: no tienen códigos INE ni población.
+- Las 117 zonas de Francia y Portugal sí entran, porque hay viajes hacia ellas. Tienen provincia 0 y, como MITMA no publica su nombre, su nombre es su código.
+- Los viajes desde o hacia `externo` se descartan: no tienen polígono.
+- La renta es una media ponderada por población: primero por secciones; si un distrito no tiene ninguna sección con dato, se usa su distrito INE y, si tampoco, su municipio.
+- La meteorología de cada distrito es la de la estación de AEMET más cercana que midió ese día. La temperatura y la lluvia se buscan por separado.

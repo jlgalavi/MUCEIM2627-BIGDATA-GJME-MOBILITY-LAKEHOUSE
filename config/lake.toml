@@ -1,0 +1,14 @@
+# Días de viajes que se cargan (MITMA, estudios básicos por distritos).
+# La población y la renta se toman del mismo año.
+inicio = "2023-03-09"
+fin = "2023-03-15"
+
+# Carpeta con los ficheros originales: lo que baja `lake.py descargar`
+# más lo que se copia del Drive del grupo (AEMET y calendario). Ver README.
+datos = "../DATA"
+
+# Dónde vive el lake: el catálogo DuckLake y los ficheros Parquet.
+lake = "data/lakehouse"
+
+# Memoria máxima de DuckDB: si una consulta necesita más, usa el disco.
+memoria = "2GB"

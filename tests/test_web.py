@@ -1,26 +1,26 @@
 import json
 from pathlib import Path
+import sys
 import tempfile
 import threading
-import tomllib
 import unittest
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from scripts import bronze, web
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import lake  # noqa: E402
+import web  # noqa: E402
 
 
 class WebTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        with (bronze.ROOT / 'config/bronze.toml').open('rb') as stream:
-            self.config = tomllib.load(stream)
-        self.config.update(lake_dir=str(Path(self.tmp.name) / 'lake'), memory_limit='512MB', threads=1)
-        with bronze.connect(self.config) as con:
-            bronze.initialize(con)
-            con.execute('CREATE TABLE lake.bronze.viajes_gau (fecha VARCHAR,viajes VARCHAR)')
-            con.execute("INSERT INTO lake.bronze.viajes_gau VALUES ('20230309','2.5'),('20230310','NA')")
-            con.execute("INSERT INTO lake.meta.ingestion VALUES ('viajes_gau','test','test',2,current_timestamp)")
+        self.config = {'lake': Path(self.tmp.name) / 'lake', 'memoria': '512MB'}
+        con = lake.conectar(self.config)
+        con.execute('CREATE SCHEMA bronze')
+        con.execute('CREATE TABLE bronze.viajes_distritos (fecha VARCHAR,viajes VARCHAR)')
+        con.execute("INSERT INTO bronze.viajes_distritos VALUES ('20230309','2.5'),('20230310','NA')")
+        con.close()
         self.workbench = web.Workbench(self.config)
 
     def tearDown(self):
@@ -29,17 +29,17 @@ class WebTests(unittest.TestCase):
 
     def test_catalog_and_query_limits_and_types(self):
         tables = self.workbench.tables()['tables']
-        self.assertEqual((tables[0]['name'], tables[0]['rows']), ('viajes_gau', 2))
-        result = self.workbench.query('SELECT * FROM viajes_gau ORDER BY fecha', 1)
+        self.assertEqual((tables[0]['name'], tables[0]['rows']), ('bronze.viajes_distritos', 2))
+        result = self.workbench.query('SELECT * FROM bronze.viajes_distritos ORDER BY fecha', 1)
         self.assertEqual(result['columns'], ['fecha', 'viajes'])
         self.assertEqual(result['types'], ['VARCHAR', 'VARCHAR'])
         self.assertEqual(result['rows'], [['20230309', '2.5']])
         self.assertTrue(result['truncated'])
-        result = self.workbench.query('WITH t AS (SELECT count(*) n FROM viajes_gau) SELECT * FROM t', 10)
+        result = self.workbench.query('WITH t AS (SELECT count(*) n FROM bronze.viajes_distritos) SELECT * FROM t', 10)
         self.assertEqual(result['rows'], [[2]])
 
     def test_writes_multiple_statements_and_invalid_limits_are_rejected(self):
-        for sql in ['DELETE FROM viajes_gau', 'DROP TABLE viajes_gau', 'SELECT 1; SELECT 2', '']:
+        for sql in ['DELETE FROM bronze.viajes_distritos', 'DROP TABLE bronze.viajes_distritos', 'SELECT 1; SELECT 2', '']:
             with self.assertRaises(ValueError):
                 self.workbench.query(sql, 10)
         for limit in [0, 5001, True, '10']:
@@ -47,12 +47,24 @@ class WebTests(unittest.TestCase):
                 self.workbench.query('SELECT 1', limit)
         # The storage itself is read-only, independently of the SQL type filter.
         with self.assertRaises(Exception):
-            self.workbench.con.execute('DELETE FROM viajes_gau')
-        self.assertEqual(self.workbench.query('SELECT count(*) FROM viajes_gau', 10)['rows'], [[2]])
+            self.workbench.con.execute('DELETE FROM bronze.viajes_distritos')
+        self.assertEqual(self.workbench.query('SELECT count(*) FROM bronze.viajes_distritos', 10)['rows'], [[2]])
+
+    def test_geometries_are_shown_as_text(self):
+        result = self.workbench.query('SELECT ST_Point(1, 2) AS punto, 3 AS n;', 10)
+        self.assertEqual(result['rows'], [['POINT (1 2)', 3]])
+        # A final line comment does not break the query.
+        self.assertEqual(self.workbench.query('SELECT ST_Point(1, 2) AS p -- punto', 10)['rows'], [['POINT (1 2)']])
+
+    def test_saved_queries_have_title_and_sql(self):
+        queries = self.workbench.saved_queries()['queries']
+        self.assertTrue(queries)
+        for query in queries:
+            self.assertTrue(query['title'] and query['sql'].strip(), query['file'])
 
     def test_error_and_timeout_release_connection_for_next_query(self):
         with self.assertRaises(Exception):
-            self.workbench.query('SELECT campo_inexistente FROM viajes_gau', 10)
+            self.workbench.query('SELECT campo_inexistente FROM bronze.viajes_distritos', 10)
         self.workbench.timeout = 0.05
         with self.assertRaises(Exception):
             self.workbench.query('SELECT SUM(i) FROM range(1000000000000) t(i)', 10)
@@ -71,10 +83,10 @@ class WebTests(unittest.TestCase):
                     self.assertIn('Consulta SQL', response.read().decode())
                 with urlopen(base + '/api/tables') as response:
                     self.assertEqual(len(json.load(response)['tables']), 1)
-                request = Request(base + '/api/query', data=json.dumps({'sql': 'SELECT COUNT(*) FROM viajes_gau', 'limit': 10}).encode(), headers={'Content-Type': 'application/json'})
+                request = Request(base + '/api/query', data=json.dumps({'sql': 'SELECT COUNT(*) FROM bronze.viajes_distritos', 'limit': 10}).encode(), headers={'Content-Type': 'application/json'})
                 with urlopen(request) as response:
                     self.assertEqual(json.load(response)['rows'], [[2]])
-                request = Request(base + '/api/query', data=b'{"sql":"DELETE FROM viajes_gau"}', headers={'Content-Type': 'application/json'})
+                request = Request(base + '/api/query', data=b'{"sql":"DELETE FROM bronze.viajes_distritos"}', headers={'Content-Type': 'application/json'})
                 with self.assertRaises(HTTPError) as error:
                     urlopen(request)
                 self.assertEqual(error.exception.code, 400)

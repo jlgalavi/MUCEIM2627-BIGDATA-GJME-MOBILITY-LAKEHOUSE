@@ -1,4 +1,4 @@
-"""Local SQL workbench. Start with: python scripts/web.py"""
+"""Local SQL workbench over the lakehouse (bronze, silver, control). Start with: python scripts/web.py"""
 from __future__ import annotations
 
 import argparse
@@ -9,11 +9,10 @@ from pathlib import Path
 import sys
 import threading
 import time
-import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from scripts.bronze import connect, resolve
+sys.path.insert(0, str(ROOT / 'scripts'))
+from lake import conectar, leer_config
 
 
 def json_value(value):
@@ -30,28 +29,38 @@ def json_value(value):
 
 class Workbench:
     def __init__(self, config, timeout=60):
-        if not (resolve(config['lake_dir']) / 'catalog.ducklake').is_file():
-            raise ValueError('No existe el catálogo. Ejecuta primero scripts/bronze.py load.')
-        self.con = connect(config, read_only=True)
-        self.con.execute('USE lake.bronze')
+        if not (config['lake'] / 'catalogo.ducklake').is_file():
+            raise ValueError('No existe el catálogo. Ejecuta primero scripts/lake.py bronze.')
+        self.con = conectar(config, solo_lectura=True)
         self.lock = threading.Lock()
         self.timeout = timeout
 
     def tables(self):
         with self.lock:
-            rows = self.con.execute('''SELECT t.table_name,coalesce(i.n,0)
-                FROM information_schema.tables t LEFT JOIN (
-                    SELECT table_name,sum(row_count) n FROM lake.meta.ingestion GROUP BY 1
-                ) i ON t.table_name=i.table_name
-                WHERE t.table_catalog='lake' AND t.table_schema='bronze'
-                ORDER BY t.table_name''').fetchall()
-            columns = self.con.execute('''SELECT table_name,column_name,data_type
-                FROM information_schema.columns
-                WHERE table_catalog='lake' AND table_schema='bronze'
-                ORDER BY table_name,ordinal_position''').fetchall()
-        return {'tables': [{'name': name, 'rows': int(count),
-                            'columns': [{'name': col, 'type': kind} for t, col, kind in columns if t == name]}
-                           for name, count in rows]}
+            # Tables are listed as esquema.tabla, the way they are written in a query.
+            # The descriptions are the COMMENT ON of each sql/ file.
+            tables = self.con.execute('''SELECT schema_name || '.' || table_name, coalesce(comment, '')
+                FROM duckdb_tables() WHERE database_name='lake'
+                ORDER BY schema_name,table_name''').fetchall()
+            counts = {name: self.con.execute(f'SELECT count(*) FROM {name}').fetchall()[0][0] for name, _ in tables}
+            columns = self.con.execute('''SELECT schema_name || '.' || table_name,column_name,data_type,
+                    coalesce(comment, '')
+                FROM duckdb_columns() WHERE database_name='lake'
+                ORDER BY schema_name,table_name,column_index''').fetchall()
+        return {'tables': [{'name': name, 'rows': int(counts[name]), 'comment': comment,
+                            'columns': [{'name': col, 'type': kind, 'comment': note}
+                                        for t, col, kind, note in columns if t == name]}
+                           for name, comment in tables]}
+
+    def saved_queries(self):
+        """Queries of sql/consultas: first comment line = title, the next ones = description."""
+        queries = []
+        for path in sorted((ROOT / 'sql/consultas').glob('*.sql')):
+            sql = path.read_text(encoding='utf-8')
+            notes = [line[2:].strip() for line in sql.splitlines() if line.startswith('--')]
+            queries.append({'file': path.name, 'title': notes[0] if notes else path.stem,
+                            'description': ' '.join(notes[1:3]), 'sql': sql})
+        return {'queries': queries}
 
     def query(self, sql, limit):
         if not isinstance(sql, str) or not sql.strip() or len(sql) > 100_000:
@@ -69,6 +78,8 @@ class Workbench:
             timer = threading.Timer(self.timeout, self.con.interrupt)
             timer.daemon = True
             timer.start()
+            if str(statements[0].type).split('.')[-1] == 'SELECT':
+                sql = self.readable_geometries(statements[0].query)
             cursor = self.con.execute(sql)
             names = [column[0] for column in cursor.description]
             kinds = [str(column[1]) for column in cursor.description]
@@ -82,6 +93,17 @@ class Workbench:
                 timer.cancel()
                 timer.join()
             self.lock.release()
+
+    def readable_geometries(self, sql):
+        """GEOMETRY columns arrive as binary (WKB): they are shown as text, e.g. POINT (500123 4700456)."""
+        sql = sql.strip().rstrip(';')
+        geometries = [name for name, kind, *_ in self.con.execute('DESCRIBE ' + sql).fetchall()
+                      if kind.startswith('GEOMETRY')]
+        if not geometries:
+            return sql
+        replace = ', '.join(f'ST_AsText("{name}") AS "{name}"' for name in geometries)
+        # The query goes on its own lines so that a final -- comment cannot swallow the parenthesis.
+        return f'SELECT * REPLACE ({replace}) FROM (\n{sql}\n)'
 
     def close(self):
         self.con.close()
@@ -119,6 +141,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(200, (ROOT / 'web/index.html').read_text(encoding='utf-8'), 'text/html; charset=utf-8')
             elif self.path == '/api/tables':
                 self.reply(200, self.server.workbench.tables())
+            elif self.path == '/api/consultas':
+                self.reply(200, self.server.workbench.saved_queries())
             else:
                 self.reply(404, {'error': 'Ruta no encontrada.'})
         except Exception as error:
@@ -151,18 +175,12 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port', type=int, default=8765)
-    parser.add_argument('--config', default=str(ROOT / 'config/bronze.toml'))
-    parser.add_argument('--lake-dir')
     args = parser.parse_args()
-    with resolve(args.config).open('rb') as stream:
-        config = tomllib.load(stream)
-    if args.lake_dir:
-        config['lake_dir'] = args.lake_dir
-    workbench = Workbench(config)
+    workbench = Workbench(leer_config())
     try:
         with ThreadingHTTPServer(('127.0.0.1', args.port), Handler) as server:
             server.workbench = workbench
-            print(f'Bronce SQL: http://localhost:{server.server_address[1]}', flush=True)
+            print(f'Lakehouse SQL: http://localhost:{server.server_address[1]}', flush=True)
             print('Catálogo de solo lectura. Ctrl+C para cerrar.', flush=True)
             try:
                 server.serve_forever()
