@@ -23,11 +23,13 @@ Lo que silver deja fuera se apunta en la tabla `control.descartes`, con el motiv
 ```
 config/lake.toml        fechas, carpeta de datos y carpeta del lake
 scripts/lake.py         descargar, bronze, silver, comprobar, ui
+scripts/web.py          web local para consultar el lake (web/index.html)
 scripts/setup.sh        prepara el entorno de Python
 sql/bronze/*.sql        una tabla bronze por fichero
 sql/silver/*.sql        una tabla silver por fichero, numerados en el orden en que se cargan
 sql/comprobaciones.sql  reglas de silver: clave única, sin NULL, el distrito existe
 tests/test_lake.py      prueba de punta a punta con datos inventados
+tests/test_web.py       la web: consultas de solo lectura, límites y errores
 ```
 
 ## 1. Preparar el entorno
@@ -100,7 +102,16 @@ El lake queda en `data/lakehouse/`: `catalogo.ducklake` y la carpeta `ficheros/`
 python scripts/lake.py ui
 ```
 
-Abre la interfaz de DuckDB en http://localhost:4213, con el lake en solo lectura. Por ejemplo:
+Abre la interfaz de DuckDB en http://localhost:4213, con el lake en solo lectura.
+
+También está la web del grupo, más sencilla, con la lista de tablas y exportación a CSV:
+
+```bash
+python scripts/web.py   # http://localhost:8765
+```
+
+Las tablas están en los esquemas `bronze`, `silver` y `control` del lake. Con el nombre completo
+(`lake.esquema.tabla`) la consulta funciona en las dos; en la web basta con `esquema.tabla`. Por ejemplo:
 
 ```sql
 SELECT o.nombre_distrito AS origen, d.nombre_distrito AS destino, sum(v.num_viajes) AS viajes
