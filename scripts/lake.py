@@ -3,6 +3,7 @@
     python scripts/lake.py descargar   # fuentes públicas -> carpeta de datos
     python scripts/lake.py bronze      # ficheros originales -> tablas bronze (todo texto)
     python scripts/lake.py silver      # bronze -> modelo en estrella SILVER_3
+    python scripts/lake.py gold        # silver -> tablas para el análisis (sql/gold, en orden)
     python scripts/lake.py comprobar   # reglas de silver y lo que se ha descartado (sql/consultas/01 y 02)
     python scripts/lake.py ui          # abre el lake en la interfaz web de DuckDB
 
@@ -708,6 +709,18 @@ def comprobar_dias_bronze(con, fechas):
         print('Aviso: días sin observaciones AEMET: ' + ', '.join(map(str, faltan)))
 
 
+# ---------------------------------------------------------------------------------------------
+# gold
+# ---------------------------------------------------------------------------------------------
+def gold(config):
+    """Ejecuta sql/gold/*.sql en orden de nombre (01_, 02_...). Cada fichero es una tabla."""
+    with escritor_bronze(config) as con:
+        con.execute('CREATE SCHEMA IF NOT EXISTS gold')
+        for fichero in sorted((RAIZ / 'sql/gold').glob('*.sql')):
+            ejecutar(con, f'gold/{fichero.name}')
+            print('gold', fichero.name)
+
+
 def comprobar(config):
     con = conectar(config, solo_lectura=True)
     # Son las dos primeras consultas guardadas: las mismas que se ven en la web.
@@ -734,7 +747,7 @@ def ui(config):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('paso', choices=['descargar', 'bronze', 'cobertura', 'silver', 'comprobar', 'ui'])
+    parser.add_argument('paso', choices=['descargar', 'bronze', 'cobertura', 'silver', 'gold', 'comprobar', 'ui'])
     parser.add_argument('--config', type=Path, default=RAIZ / 'config/lake.toml')
     parser.add_argument('--fuente', choices=[*REFERENCIAS, *DIARIAS], help='bronze: carga solo la tabla elegida')
     parser.add_argument('--recargar', action='store_true',
@@ -752,4 +765,5 @@ if __name__ == '__main__':
         if argumentos.paso == 'cobertura':
             cobertura(config, argumentos.verificar_huellas)
         else:
-            {'descargar': descargar, 'silver': silver, 'comprobar': comprobar, 'ui': ui}[argumentos.paso](config)
+            {'descargar': descargar, 'silver': silver, 'gold': gold,
+             'comprobar': comprobar, 'ui': ui}[argumentos.paso](config)

@@ -15,7 +15,7 @@ Ahora mismo es la prueba en local: la semana del **9 al 15 de marzo de 2023**.
 |---|---|---|
 | bronze | Representación tabular de las fuentes, con valores como texto y geometría WKT | `sql/bronze/` |
 | silver | Modelo en estrella basado en SILVER_3, con seis tablas, incluida la geografía en distritos | `sql/silver/` |
-| gold | Diseño de las tablas para el análisis y el mapa | [Guía de Gold](docs/gold.md) |
+| gold | Tablas listas para el análisis. De momento, `gold_distancias`. Diseño completo en la [Guía de Gold](docs/gold.md) | `sql/gold/` |
 
 Los ficheros `.sql` definen las tablas. `scripts/lake.py` comprueba la identidad de cada lote y
 registra su resultado en `control.cargas_bronze`.
@@ -29,6 +29,7 @@ scripts/web.py          web local para consultar el lake (web/index.html)
 scripts/setup.sh        prepara el entorno de Python
 sql/bronze/*.sql        una tabla bronze por fichero
 sql/silver/*.sql        una tabla silver por fichero, numerados en el orden en que se cargan
+sql/gold/*.sql          una tabla gold por fichero, numerados en el orden en que se cargan
 sql/consultas/*.sql     consultas guardadas: reglas de silver, descartes, cuadres... (también en la web)
 tests/test_lake.py      prueba de punta a punta con datos inventados
 tests/test_web.py       la web: consultas de solo lectura, límites y errores
@@ -97,6 +98,7 @@ SSL_CERT_FILE=/tmp/ca-ine.pem python scripts/lake.py descargar
 ```bash
 python scripts/lake.py bronze
 python scripts/lake.py silver
+python scripts/lake.py gold        # tablas gold (sql/gold, en orden)
 python scripts/lake.py comprobar
 ```
 

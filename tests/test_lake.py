@@ -173,6 +173,16 @@ class LakeTest(unittest.TestCase):
                          [('silver_demografia', 1, 500.0), ('silver_distritos', 1, 0.0),
                           ('silver_viajes', 1, 3.0)])
 
+    def test_gold_distancias(self):
+        # Centroides: 01001 (500500, 4700500), 01002 (501500, 4700500), FR101 (501000, 4706000).
+        self.ejecutar('bronze', 'silver', 'gold')
+        filas = self.consulta('SELECT distrito_origen_id, distrito_destino_id, round(distancia_m, 2) '
+                              'FROM gold.gold_distancias ORDER BY 1, 2')
+        lejos = round((500 ** 2 + 5500 ** 2) ** 0.5, 2)  # 5522.68 m
+        # Las dos direcciones, con la misma distancia, y sin la pareja de un distrito consigo mismo.
+        self.assertEqual(filas, [(1, 2, 1000.0), (1, 3, lejos), (2, 1, 1000.0),
+                                 (2, 3, lejos), (3, 1, lejos), (3, 2, lejos)])
+
     def test_consultas_guardadas_funcionan(self):
         # Las consultas de sql/consultas, tal como las ejecuta la web.
         self.ejecutar('bronze', 'silver')
