@@ -183,6 +183,28 @@ class LakeTest(unittest.TestCase):
         self.assertEqual(filas, [(1, 2, 1000.0), (1, 3, lejos), (2, 1, 1000.0),
                                  (2, 3, lejos), (3, 1, lejos), (3, 2, lejos)])
 
+    def test_gold_pregunta_2(self):
+        # 9 de marzo de 2023 = jueves: solo hay días laborables.
+        # Pares con población y renta: 1->2 y 2->1 (FR101 no tiene). Distancia 1 km, banda 0-2 km.
+        self.ejecutar('bronze', 'silver', 'gold')
+        # Demanda real: 1->2 con 3,75 viajes en un día laborable; 2->FR101 con 4.
+        self.assertEqual(self.consulta('SELECT distrito_origen_id, distrito_destino_id, tipo_dia, '
+                                       'viajes_dia_medio, dias_del_tipo FROM gold.gold_demanda_real ORDER BY 1'),
+                         [(1, 2, 'laborable', 3.75, 1), (2, 3, 'laborable', 4.0, 1)])
+        # k = mediana de real / (P1 · renta total 2 / 1²) con el único par que tiene viajes,
+        # así que el modelo reproduce 1->2 exacto; 2->1 se estima con el mismo k.
+        p1, p2 = 1200, 800
+        renta_1, renta_2 = p1 * 15000 / 1e6, p2 * 12000 / 1e6
+        k = 3.75 / (p1 * renta_2)
+        filas = self.consulta('SELECT distrito_origen_id, distrito_destino_id, banda_distancia, viajes_reales, '
+                              'round(viajes_estimados, 6) FROM gold.gold_gravedad ORDER BY 1')
+        self.assertEqual(filas, [(1, 2, '01: 0-2 km', 3.75, 3.75),
+                                 (2, 1, '01: 0-2 km', 0.0, round(k * p2 * renta_1, 6))])
+        # Desajuste: una fila por distrito con masa, ninguno atípico y todos en el ranking.
+        self.assertEqual(self.consulta('SELECT distrito_id, atipico, puesto_peor_servido_poblacion IS NOT NULL '
+                                       'FROM gold.gold_desajuste_distritos ORDER BY 1'),
+                         [(1, False, True), (2, False, True)])
+
     def test_consultas_guardadas_funcionan(self):
         # Las consultas de sql/consultas, tal como las ejecuta la web.
         self.ejecutar('bronze', 'silver')

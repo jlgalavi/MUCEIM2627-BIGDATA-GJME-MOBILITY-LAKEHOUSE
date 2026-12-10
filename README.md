@@ -15,7 +15,7 @@ Ahora mismo es la prueba en local: la semana del **9 al 15 de marzo de 2023**.
 |---|---|---|
 | bronze | Representación tabular de las fuentes, con valores como texto y geometría WKT | `sql/bronze/` |
 | silver | Modelo en estrella basado en SILVER_3, con seis tablas, incluida la geografía en distritos | `sql/silver/` |
-| gold | Tablas listas para el análisis. De momento, `gold_distancias`. Diseño completo en la [Guía de Gold](docs/gold.md) | `sql/gold/` |
+| gold | Tablas listas para el análisis: distancias y pregunta 2 (demanda real, modelo gravitacional, desajuste por distrito). Diseño completo en la [Guía de Gold](docs/gold.md) | `sql/gold/` |
 
 Los ficheros `.sql` definen las tablas. `scripts/lake.py` comprueba la identidad de cada lote y
 registra su resultado en `control.cargas_bronze`.
@@ -23,8 +23,9 @@ Lo que silver deja fuera se apunta en la tabla `control.descartes`, con el motiv
 
 ```
 config/lake.toml        fechas, carpeta de datos y carpeta del lake
-scripts/lake.py         descargar, bronze, cobertura, silver, comprobar, ui
+scripts/lake.py         descargar, bronze, cobertura, silver, gold, comprobar, ui
 scripts/calendario_2023.py  genera el calendario provincial a partir del BOE
+scripts/graficos.py     gráficos de la pregunta 2 (lee solo de gold)
 scripts/web.py          web local para consultar el lake (web/index.html)
 scripts/setup.sh        prepara el entorno de Python
 sql/bronze/*.sql        una tabla bronze por fichero
@@ -155,6 +156,28 @@ python -m unittest discover tests
 
 Las pruebas usan datos sintéticos y catálogos temporales para comprobar Bronze, Silver, las
 recargas, las consultas guardadas y la web.
+
+## Pregunta 2: ¿dónde falta infraestructura?
+
+Todo se calcula en SQL dentro del lake (`sql/gold/02` a `04`); Python solo dibuja.
+
+| Tabla | Una fila por | Qué tiene |
+|---|---|---|
+| `gold_demanda_real` | origen, destino, tipo de día | Viajes reales en un día medio laborable / no laborable |
+| `gold_gravedad` | origen, destino, tipo de día | Viajes estimados `k·P·E/d²` frente a los reales |
+| `gold_desajuste_distritos` | distrito, tipo de día | Índice de servicio (real / estimado), atípicos y ranking de peor a mejor servido |
+
+- **Segmentado**: un `k` por tipo de día y banda de distancia (0-2, 2-5, 5-10, 10-25, 25-50, 50-100, 100-300, >300 km).
+- **Robusto**: `k` es la mediana de real / (P·E/d²), no mínimos cuadrados. Los atípicos se detectan con la MAD y quedan fuera del ranking.
+- **Comparación justa**: cada distrito se compara con sus 100 distritos más parecidos en demanda potencial.
+- `P` = población del origen; `E` = renta total del destino (población x renta media), como aproximación de la actividad económica.
+
+Gráficos (necesita `pip install matplotlib`; se guardan en `data/graficos/`):
+
+```bash
+python scripts/graficos.py
+python scripts/graficos.py --tipo-dia no_laborable
+```
 
 ## Decisiones de silver
 
