@@ -13,16 +13,18 @@ Ahora mismo es la prueba en local: la semana del **9 al 15 de marzo de 2023**.
 
 | Capa | Qué hay | Dónde |
 |---|---|---|
-| bronze | Los ficheros originales tal cual, todo como texto | `sql/bronze/` |
-| silver | Modelo en estrella del diseño SILVER_3 del draw.io: tipos correctos, sin NULL, todo cuelga de `silver_distritos` | `sql/silver/` |
+| bronze | Representación tabular de las fuentes, con valores como texto y geometría WKT | `sql/bronze/` |
+| silver | Modelo en estrella basado en SILVER_3, con seis tablas, incluida la geografía en distritos | `sql/silver/` |
 | gold | Tablas para el dashboard (pendiente) | |
 
-Cada tabla tiene su fichero `.sql` comentado. `scripts/lake.py` solo los ejecuta en orden.
+Los ficheros `.sql` definen las tablas. `scripts/lake.py` comprueba la identidad de cada lote y
+registra su resultado en `control.cargas_bronze`.
 Lo que silver deja fuera se apunta en la tabla `control.descartes`, con el motivo y cuánto es.
 
 ```
 config/lake.toml        fechas, carpeta de datos y carpeta del lake
-scripts/lake.py         descargar, bronze, silver, comprobar, ui
+scripts/lake.py         descargar, bronze, cobertura, silver, comprobar, ui
+scripts/calendario_2023.py  genera el calendario provincial a partir del BOE
 scripts/web.py          web local para consultar el lake (web/index.html)
 scripts/setup.sh        prepara el entorno de Python
 sql/bronze/*.sql        una tabla bronze por fichero
@@ -53,21 +55,31 @@ DATA/
   mitma/zonificacion/zonificacion_distritos.{shp,shx,dbf,prj,cpg}
   mitma/zonificacion/nombres_distritos.csv
   mitma/zonificacion/relacion_ine_zonificacionMitma.csv
+  otras_fuentes/mitma/zonificacion/municipio/nombres_municipios.csv
+  otras_fuentes/mitma/zonificacion/gau/nombres_gaus.csv
+  validacion/calidad/20230309_distritos_descartados.csv ...
   ine/65032.csv             población por sección censal
   ine/30824.csv             renta por sección censal
   aemet/inventario_estaciones.json
   aemet/observaciones_diarias_20230309_20230315.json
-  calendario/calendario_provincias_2023.csv
+  calendario/boe_2023/{base_provincial.csv,excepciones_territoriales.csv,fuente.json}
 ```
 
-MITMA e INE se descargan solos (lo que ya está no se vuelve a bajar):
+El comando descarga los viajes distritales, la zonificación y los nombres de distrito,
+la relación INE–MITMA y los CSV del INE. Los ficheros existentes se conservan:
 
 ```bash
 python scripts/lake.py descargar
 ```
 
-AEMET y el calendario se copian del Drive del grupo: AEMET necesita clave de la API y el
-calendario lo preparamos nosotros.
+AEMET se obtiene con la API o se copia del Drive del grupo. Genera el calendario a partir
+del BOE antes de cargar Bronze.
+El procedimiento para generar el calendario está en la [guía de Bronze](docs/bronze.md).
+
+Coloca también los CSV MITMA de nombres de municipio y GAU en las rutas indicadas arriba.
+Bronze carga los tres CSV juntos en `bronze.nombres_zonas (nivel, codigo_mitma, nombre)`.
+Los tres son obligatorios. Para actualizar la tabla, usa `--fuente nombres_zonas` y, si
+cambió algún archivo, `--recargar` tras revisarlo.
 
 Si el INE falla con `CERTIFICATE_VERIFY_FAILED` es porque `www.ine.es` no envía su certificado
 intermedio (FNMT «AC Componentes Informáticos»). No desactives la verificación: añade ese
@@ -83,16 +95,25 @@ SSL_CERT_FILE=/tmp/ca-ine.pem python scripts/lake.py descargar
 ## 3. Cargar
 
 ```bash
-python scripts/lake.py bronze      # unos 3 minutos la primera vez
-python scripts/lake.py silver      # unos 15 segundos
-python scripts/lake.py comprobar   # todas las reglas tienen que dar 0 fallos
+python scripts/lake.py bronze
+python scripts/lake.py silver
+python scripts/lake.py comprobar
 ```
 
-Los viajes se cargan día a día. En bronze, un día ya cargado se salta; con `--recargar` se
-vuelve a leer y se sustituye. Silver siempre se rehace entera. En ningún caso se duplican filas.
+Bronze carga viajes y calidad por día. Un archivo idéntico se omite si su lote sigue presente.
+Si falta el lote, el archivo idéntico permite recuperarlo. Los modificados o preexistentes
+sin huella requieren `--recargar`. Cada lote se confirma por separado, así que un comando
+con error puede haber cargado otros lotes. Revisa el resumen y `cobertura` antes de ejecutar
+Silver, que se actualiza por separado. Sin `--verificar-huellas`, cobertura deja sin
+comprobar la coincidencia entre el archivo local y la última carga auditada.
 
-Cada fichero `.sql` va en una transacción: si un control falla (por ejemplo, un viaje con un
-distrito que no existe), ese fichero no deja nada a medias.
+Para autorizar una sustitución concreta, limita las fechas con `--config` y la tabla con
+`--fuente`. Consulta las políticas por fuente, el catálogo preexistente y el generador del
+calendario en [Consolidación de Bronze](docs/bronze.md).
+
+```bash
+python scripts/lake.py bronze --config /tmp/lake-revision.toml --fuente distritos_descartados --recargar
+```
 
 El lake queda en `data/lakehouse/`: `catalogo.ducklake` y la carpeta `ficheros/`. Van juntos.
 
@@ -130,15 +151,10 @@ LIMIT 10;
 python -m unittest discover tests
 ```
 
-Crean una carpeta de datos diminuta (3 distritos, un día) con el mismo formato que los
-originales y pasan bronze, silver y las reglas sobre ella.
+Las pruebas usan datos sintéticos y catálogos temporales para comprobar Bronze, Silver, las
+recargas, las consultas guardadas y la web.
 
 ## Decisiones de silver
 
-Están explicadas en el comentario de cada `.sql`. Las principales:
-
-- Las 49 zonas comunales (Bardenas Reales y similares) no entran: no tienen códigos INE ni población.
-- Las 117 zonas de Francia y Portugal sí entran, porque hay viajes hacia ellas. Tienen provincia 0 y, como MITMA no publica su nombre, su nombre es su código.
-- Los viajes desde o hacia `externo` se descartan: no tienen polígono.
-- La renta es una media ponderada por población: primero por secciones; si un distrito no tiene ninguna sección con dato, se usa su distrito INE y, si tampoco, su municipio.
-- La meteorología de cada distrito es la de la estación de AEMET más cercana que midió ese día. La temperatura y la lluvia se buscan por separado.
+La [guía de Silver](docs/silver.md) describe las claves y los enlaces de las seis tablas,
+los controles de carga y los cambios que deben reflejarse en el draw.io.

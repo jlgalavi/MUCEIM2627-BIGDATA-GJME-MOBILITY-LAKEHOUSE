@@ -2,6 +2,8 @@
 -- Ejemplo de la estrella: todo se une por distrito_id. Cambia el nombre del distrito.
 SELECT d.distrito_id,
        d.nombre_distrito,
+       d.nombre_municipio_mitma,
+       d.nombre_gau_mitma,
        d.codigo_provincia,
        round(d.superficie_km2, 2)                       AS superficie_km2,
        p.poblacion,

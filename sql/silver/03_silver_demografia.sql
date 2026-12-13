@@ -25,20 +25,20 @@ COMMENT ON COLUMN silver.silver_demografia.poblacion_extranjera IS 'Personas de 
 -- Descartes: secciones a las que no se ha podido dar distrito.
 DELETE FROM control.descartes WHERE tabla = 'silver_demografia';
 INSERT INTO control.descartes
-SELECT 'silver_demografia', 'sección sin distrito MITMA', NULL, count(*), coalesce(sum(p.poblacion), 0)
-FROM personas_seccion p
-JOIN seccion_distrito s ON s.seccion = p.seccion
-WHERE s.codigo_distrito_mitma IS NULL;
+SELECT 'silver_demografia', 'sección sin distrito MITMA', NULL, count(*), coalesce(sum(poblacion), 0)
+FROM seccion_distrito s JOIN personas_seccion p USING (seccion)
+LEFT JOIN silver.silver_distritos d USING (codigo_distrito_mitma)
+WHERE d.distrito_id IS NULL;
 
 -- Control: población en silver + población descartada = total de España según el INE
 -- (la fila 'Total Nacional', la que no tiene provincia).
 -- IS DISTINCT FROM en vez de <>: si algún número sale NULL, también es un error.
 SELECT error('La población no cuadra con el total nacional del INE')
 FROM (SELECT
-        (SELECT sum(poblacion) FROM silver.silver_demografia) AS en_silver,
+        (SELECT coalesce(sum(poblacion), 0) FROM silver.silver_demografia) AS en_silver,
         (SELECT cantidad FROM control.descartes WHERE tabla = 'silver_demografia') AS descartada,
         (SELECT replace(Total, '.', '')::BIGINT
          FROM bronze.poblacion_secciones
          WHERE Periodo = '$anio' AND Provincias IS NULL
            AND Sexo = 'Total' AND Nacionalidad = 'Total') AS total_ine)
-WHERE en_silver + descartada IS DISTINCT FROM total_ine;
+WHERE total_ine IS NULL OR en_silver + descartada IS DISTINCT FROM total_ine;

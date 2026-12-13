@@ -86,6 +86,10 @@ class WebTests(unittest.TestCase):
                 request = Request(base + '/api/query', data=json.dumps({'sql': 'SELECT COUNT(*) FROM bronze.viajes_distritos', 'limit': 10}).encode(), headers={'Content-Type': 'application/json'})
                 with urlopen(request) as response:
                     self.assertEqual(json.load(response)['rows'], [[2]])
+                request = Request(base + '/api/query', data=json.dumps({'sql': "SELECT TIMESTAMPTZ '2023-03-09 12:34:56+00' AS instante", 'limit': 10}).encode(), headers={'Content-Type': 'application/json'})
+                with urlopen(request) as response:
+                    result = json.load(response)
+                    self.assertIn('2023-03-09', result['rows'][0][0])
                 request = Request(base + '/api/query', data=b'{"sql":"DELETE FROM bronze.viajes_distritos"}', headers={'Content-Type': 'application/json'})
                 with self.assertRaises(HTTPError) as error:
                     urlopen(request)

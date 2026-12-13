@@ -8,10 +8,12 @@ FROM read_csv('$datos/mitma/viajes/${dia}_Viajes_distritos.csv.gz',
               delim = '|', header = true, all_varchar = true);
 
 -- Control: el fichero solo puede traer filas del día que dice su nombre.
-SELECT error('El fichero del día $dia trae filas de otras fechas')
+SELECT CASE WHEN count(*) = 0 THEN error('El fichero de viajes del día $dia está vacío')
+            WHEN count(*) FILTER (WHERE fecha IS DISTINCT FROM '$dia') > 0
+                THEN error('El fichero del día $dia trae filas de otras fechas')
+       END
 FROM fichero_del_dia
-WHERE fecha <> '$dia'
-HAVING count(*) > 0;
+HAVING count(*) = 0 OR count(*) FILTER (WHERE fecha IS DISTINCT FROM '$dia') > 0;
 
 CREATE TABLE IF NOT EXISTS bronze.viajes_distritos AS
 SELECT * FROM fichero_del_dia LIMIT 0;
@@ -21,7 +23,7 @@ ALTER TABLE bronze.viajes_distritos SET PARTITIONED BY (fecha);
 
 DELETE FROM bronze.viajes_distritos WHERE fecha = '$dia';
 
-INSERT INTO bronze.viajes_distritos
+INSERT INTO bronze.viajes_distritos BY NAME
 SELECT * FROM fichero_del_dia;
 
 -- Descripción de la tabla: se ve en la web y en cualquier cliente SQL.

@@ -15,6 +15,11 @@ SELECT strptime(fecha || periodo, '%Y%m%d%H') AS fecha_hora,
 FROM bronze.viajes_distritos
 WHERE fecha = '$dia_mitma';
 
+SELECT error('Viajes del día $dia con hora, zonas o cantidad inválida')
+FROM viajes_dia
+WHERE fecha_hora IS NULL OR fecha_hora::DATE <> DATE '$dia' OR origen IS NULL OR destino IS NULL
+   OR viajes IS NULL OR NOT isfinite(viajes) OR viajes < 0 LIMIT 1;
+
 -- Control: todas las zonas del día existen en silver_distritos, salvo 'externo'.
 SELECT error('El día $dia tiene viajes con zonas que no están en silver_distritos')
 FROM (SELECT origen AS codigo FROM viajes_dia

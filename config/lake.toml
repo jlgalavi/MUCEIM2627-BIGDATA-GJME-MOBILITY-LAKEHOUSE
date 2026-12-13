@@ -11,4 +11,7 @@ datos = "../DATA"
 lake = "data/lakehouse"
 
 # Memoria máxima de DuckDB: si una consulta necesita más, usa el disco.
-memoria = "2GB"
+memoria = "4GB"
+
+# Menos hilos reducen la memoria necesaria al cargar los archivos diarios grandes.
+hilos = 2
