@@ -25,7 +25,7 @@ fi
 "$venv_path/bin/python" - <<'PY'
 import duckdb
 with duckdb.connect() as con:
-    for name in ('ducklake', 'spatial'):
+    for name in ('ducklake', 'spatial', 'ui'):
         con.execute('INSTALL ' + name)
         con.execute('LOAD ' + name)
         print('Ready:', name)
