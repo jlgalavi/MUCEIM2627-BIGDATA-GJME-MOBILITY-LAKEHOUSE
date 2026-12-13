@@ -15,7 +15,7 @@ Ahora mismo es la prueba en local: la semana del **9 al 15 de marzo de 2023**.
 |---|---|---|
 | bronze | Representación tabular de las fuentes, con valores como texto y geometría WKT | `sql/bronze/` |
 | silver | Modelo en estrella basado en SILVER_3, con seis tablas, incluida la geografía en distritos | `sql/silver/` |
-| gold | Tablas para el dashboard (pendiente) | |
+| gold | Diseño de las tablas para el análisis y el mapa | [Guía de Gold](docs/gold.md) |
 
 Los ficheros `.sql` definen las tablas. `scripts/lake.py` comprueba la identidad de cada lote y
 registra su resultado en `control.cargas_bronze`.

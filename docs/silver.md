@@ -75,4 +75,5 @@ marzo de 2023. Las 26.201 filas de meteorología conservaron sus valores y las
   geografía, cobertura, reglas de festivos ni avisos MITMA.
 - Marca `PK` y `FK` como relaciones lógicas comprobadas durante la carga.
 
-Consulta [Bronze](bronze.md) para las fuentes y la preparación del calendario.
+Consulta [Bronze](bronze.md) para las fuentes y la preparación del calendario
+y [Gold](gold.md) para el diseño de los análisis y el mapa.
