@@ -1,0 +1,411 @@
+"""Dashboards de Gold en Streamlit: una página por pregunta.
+
+Lee las tablas gold del lake en modo lectura. No cambia nada. Solo el mapa de trayectos del
+día típico consulta silver_viajes, para no duplicar en Gold las matrices por hora.
+
+    streamlit run scripts/dashboard.py
+
+Necesita: requirements-dashboards.txt
+"""
+from contextlib import closing
+import json
+import math
+from pathlib import Path
+import sys
+import threading
+
+import altair as alt
+import pandas as pd
+import pydeck as pdk
+import streamlit as st
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import lake  # noqa: E402
+
+AZUL, NARANJA, VERDE, GRIS = '#257de0', '#f47230', '#00b894', '#8a94a3'
+COLORES = [AZUL, NARANJA, VERDE, '#f2a600', '#ee7fac']
+PROVINCIAS = dict(enumerate((
+    'Araba/Álava,Albacete,Alicante/Alacant,Almería,Ávila,Badajoz,Illes Balears,Barcelona,Burgos,Cáceres,Cádiz,'
+    'Castellón/Castelló,Ciudad Real,Córdoba,A Coruña,Cuenca,Girona,Granada,Guadalajara,Gipuzkoa,Huelva,Huesca,'
+    'Jaén,León,Lleida,La Rioja,Lugo,Madrid,Málaga,Murcia,Navarra,Ourense,Asturias,Palencia,Las Palmas,'
+    'Pontevedra,Salamanca,Santa Cruz de Tenerife,Cantabria,Segovia,Sevilla,Soria,Tarragona,Teruel,Toledo,'
+    'Valencia/València,Valladolid,Bizkaia,Zamora,Zaragoza,Ceuta,Melilla').split(','), start=1))
+TIPOS = {'laborable': 'Laborable', 'no_laborable': 'Fin de semana o festivo',
+         'fin_de_semana': 'Fin de semana', 'festivo': 'Festivo'}
+
+
+# ---------------------------------------------------------------------------------------------
+# Datos
+# ---------------------------------------------------------------------------------------------
+@st.cache_resource
+def cerrojo():
+    return threading.Lock()
+
+
+def version_lake():
+    """Cambia cuando se vuelve a cargar el lake: así la caché no enseña datos viejos."""
+    ruta = lake.leer_config()['lake'] / 'catalogo.ducklake'
+    return ruta.stat().st_mtime if ruta.is_file() else None
+
+
+@st.cache_data(show_spinner='Consultando el lake...')
+def leer(sql, parametros, version):
+    # Se abre y se cierra en cada consulta: así el lake no queda ocupado con la app abierta.
+    with cerrojo(), closing(lake.conectar(lake.leer_config(), solo_lectura=True)) as con:
+        return con.execute(sql, list(parametros)).df()
+
+
+def consulta(sql, *parametros):
+    return leer(sql, parametros, version_lake())
+
+
+def exigir(comando, *tablas):
+    """Si falta alguna tabla, dice qué comando la crea y para la página."""
+    hay = set(consulta("SELECT table_name FROM information_schema.tables "
+                       "WHERE table_catalog = 'lake' AND table_schema = 'gold'")['table_name'])
+    faltan = [t for t in tablas if t not in hay]
+    if faltan:
+        st.warning(f'Faltan tablas: {", ".join(faltan)}. Ejecuta en la terminal:')
+        st.code(comando, language='bash')
+        st.stop()
+
+
+# ---------------------------------------------------------------------------------------------
+# Piezas comunes
+# ---------------------------------------------------------------------------------------------
+def miles(x, decimales=0):
+    """1234567.8 -> 1.234.568, con la coma decimal española."""
+    if x is None or pd.isna(x):
+        return 'sin dato'
+    return f'{x:,.{decimales}f}'.translate(str.maketrans(',.', '.,'))
+
+
+def elegir_provincia(clave, toda='Toda España'):
+    opciones = [0, *sorted(PROVINCIAS, key=PROVINCIAS.get)]
+    return st.selectbox('Provincia', opciones, key=clave,
+                        format_func=lambda c: PROVINCIAS.get(c, toda))
+
+
+def color(valor):
+    """De -1 (rojo) a 1 (azul), pasando por gris en 0."""
+    if valor is None or pd.isna(valor):
+        return [200, 200, 200, 90]
+    valor = max(-1.0, min(1.0, float(valor)))
+    extremo = (37, 125, 224) if valor > 0 else (236, 70, 71)
+    peso = abs(valor)
+    return [round(215 * (1 - peso) + c * peso) for c in extremo] + [200]
+
+
+def poligonos(geojson):
+    """Lista de polígonos (cada uno, sus anillos) de un GeoJSON Polygon o MultiPolygon."""
+    if not isinstance(geojson, str):
+        return []
+    figura = json.loads(geojson)
+    return [figura['coordinates']] if figura['type'] == 'Polygon' else figura.get('coordinates', [])
+
+
+def vista(df):
+    alto = max(df['lat'].max() - df['lat'].min(), (df['lon'].max() - df['lon'].min()) * 0.75, 0.05)
+    return pdk.ViewState(longitude=float(df['lon'].mean()), latitude=float(df['lat'].mean()),
+                         zoom=max(4.0, min(11.0, math.log2(360 / alto) - 1)))
+
+
+def mapa_zonas(df, provincia):
+    """df: lon, lat, color, texto y, si hay provincia elegida, geojson."""
+    df = df.dropna(subset=['lon', 'lat'])
+    if df.empty:
+        st.info('No hay zonas con estos filtros.')
+        return
+    if provincia:
+        filas = [{'poligono': anillos, 'color': c, 'texto': t}
+                 for g, c, t in zip(df['geojson'], df['color'], df['texto']) for anillos in poligonos(g)]
+        capa = pdk.Layer('PolygonLayer', filas, get_polygon='poligono', get_fill_color='color',
+                         get_line_color=[255, 255, 255], line_width_min_pixels=1, pickable=True)
+    else:
+        capa = pdk.Layer('ScatterplotLayer', df[['lon', 'lat', 'color', 'texto']].to_dict('records'),
+                         get_position='[lon, lat]', get_fill_color='color', get_radius=2500,
+                         radius_min_pixels=2, radius_max_pixels=12, pickable=True)
+    st.pydeck_chart(pdk.Deck(layers=[capa], initial_view_state=vista(df), map_style=None,
+                             tooltip={'text': '{texto}'}))
+
+
+def como_se_calcula(texto):
+    with st.expander('Cómo se calcula y qué límites tiene'):
+        st.markdown(texto)
+
+
+# ---------------------------------------------------------------------------------------------
+# 1. Día típico
+# ---------------------------------------------------------------------------------------------
+def pagina_dia_tipico():
+    st.title('¿Cómo es un día típico?')
+    st.write('Cada línea es un grupo de días que se parecen. Donde sube, se mueve más gente.')
+    exigir('python scripts/lake.py gold\npython scripts/clustering.py',
+           'gold_perfil_horario', 'gold_dias_clustering', 'gold_clusters_resumen', 'gold_zonas')
+
+    resumen = consulta('SELECT * FROM gold.gold_clusters_resumen ORDER BY cluster_id')
+    nombres = {int(f.cluster_id): nombre_grupo(f) for f in resumen.itertuples()}
+
+    izquierda, centro, derecha = st.columns(3)
+    with izquierda:
+        provincia = elegir_provincia('prov_dia')
+    with centro:
+        grupo = st.selectbox('Grupo de días en el mapa', list(nombres), format_func=nombres.get)
+    with derecha:
+        hora = st.slider('Hora en el mapa', 0, 23, 8, format='%d h')
+
+    curva = consulta('''
+        SELECT c.cluster_id, p.hora, sum(p.viajes) / count(DISTINCT p.fecha) AS viajes
+        FROM gold.gold_perfil_horario p
+        JOIN gold.gold_dias_clustering c ON c.fecha = p.fecha
+        WHERE ? = 0 OR p.codigo_provincia = ?
+        GROUP BY c.cluster_id, p.hora ORDER BY c.cluster_id, p.hora''', provincia, provincia)
+    curva['grupo'] = curva['cluster_id'].map(nombres)
+    lineas = alt.Chart(curva).mark_line(strokeWidth=3, point=True).encode(
+        x=alt.X('hora:Q', title='Hora', scale=alt.Scale(domain=[0, 23]), axis=alt.Axis(tickCount=12)),
+        y=alt.Y('viajes:Q', title='Viajes en un día medio'),
+        color=alt.Color('grupo:N', title=None, sort=list(nombres.values()), legend=alt.Legend(orient='top'),
+                        scale=alt.Scale(domain=list(nombres.values()), range=COLORES[:len(nombres)])),
+        tooltip=[alt.Tooltip('grupo:N', title='Grupo'), alt.Tooltip('hora:Q', title='Hora'),
+                 alt.Tooltip('viajes:Q', title='Viajes', format=',.0f')])
+    marca = alt.Chart(pd.DataFrame({'hora': [hora]})).mark_rule(color=GRIS, strokeDash=[4, 4]).encode(x='hora:Q')
+    st.altair_chart((lineas + marca).properties(height=340))
+
+    mapa, tabla = st.columns([3, 2])
+    with mapa:
+        st.subheader('Los 60 trayectos con más viajes a esa hora')
+        flujos = consulta('''
+            SELECT o.nombre_distrito AS origen, d.nombre_distrito AS destino,
+                   o.lon AS origen_lng, o.lat AS origen_lat, d.lon AS destino_lng, d.lat AS destino_lat,
+                   sum(v.num_viajes) / (SELECT count(*) FROM gold.gold_dias_clustering WHERE cluster_id = ?) AS viajes
+            FROM silver.silver_viajes v
+            JOIN gold.gold_dias_clustering c ON c.fecha = v.fecha_hora::DATE AND c.cluster_id = ?
+            JOIN gold.gold_zonas o ON o.distrito_id = v.distrito_origen_id
+            JOIN gold.gold_zonas d ON d.distrito_id = v.distrito_destino_id
+            WHERE hour(v.fecha_hora) = ? AND o.distrito_id <> d.distrito_id
+              AND (? = 0 OR o.codigo_provincia = ?)
+            GROUP BY 1, 2, 3, 4, 5, 6 ORDER BY viajes DESC LIMIT 60''', grupo, grupo, hora, provincia, provincia)
+        if flujos.empty:
+            st.info('No hay trayectos con estos filtros.')
+        else:
+            flujos['texto'] = [f'{f.origen} → {f.destino}\n{miles(f.viajes)} viajes' for f in flujos.itertuples()]
+            flujos['ancho'] = 1 + 7 * flujos['viajes'] / flujos['viajes'].max()
+            arcos = pdk.Layer('ArcLayer', flujos.to_dict('records'), get_source_position='[origen_lng, origen_lat]',
+                              get_target_position='[destino_lng, destino_lat]', get_width='ancho',
+                              get_source_color=[37, 125, 224], get_target_color=[244, 114, 48], pickable=True)
+            centro_mapa = vista(flujos.rename(columns={'origen_lng': 'lon', 'origen_lat': 'lat'}))
+            centro_mapa.pitch = 40
+            st.pydeck_chart(pdk.Deck(layers=[arcos], initial_view_state=centro_mapa, map_style=None,
+                                     tooltip={'text': '{texto}'}))
+            st.caption('Cada arco va del azul (origen) al naranja (destino).')
+            st.download_button('Descargar estos trayectos para Kepler.gl (CSV)',
+                               flujos.drop(columns=['texto', 'ancho']).to_csv(index=False),
+                               'trayectos.csv', 'text/csv')
+    with tabla:
+        st.subheader('Qué grupo le tocó a cada día')
+        dias = consulta('SELECT fecha, tipo_dia, cluster_id, viajes FROM gold.gold_dias_clustering ORDER BY fecha')
+        st.dataframe(pd.DataFrame({
+            'Día': pd.to_datetime(dias['fecha']).dt.strftime('%d/%m/%Y'),
+            'Calendario': dias['tipo_dia'].map(TIPOS),
+            'Grupo': dias['cluster_id'].map(nombres),
+            'Viajes': dias['viajes'].map(miles)}), hide_index=True)
+    if len(dias) < 60:
+        st.info(f'Solo hay {len(dias)} días cargados. Sirve para probar el método, no para describir todo 2023.')
+    como_se_calcula('''
+- Cada día se convierte en 24 porcentajes: qué parte de sus viajes empieza en cada hora.
+- **K-means** junta los días con formas parecidas. El calendario no entra en el cálculo: se enseña en la tabla para comprobar si los grupos tienen sentido.
+- Los grupos se calculan con toda España. El filtro de provincia cambia las curvas, no los grupos.
+- El número de grupos es el que mejor separa los días según el coeficiente de silueta.''')
+
+
+def nombre_grupo(fila):
+    cuenta = {'laborables': fila.dias_laborable, 'fin de semana': fila.dias_fin_de_semana,
+              'festivos': fila.dias_festivo}
+    return f'Grupo {fila.cluster_id}: {max(cuenta, key=cuenta.get)} ({fila.dias} días)'
+
+
+# ---------------------------------------------------------------------------------------------
+# 2. Dónde falta transporte
+# ---------------------------------------------------------------------------------------------
+def pagina_desajuste():
+    st.title('¿Dónde falta más transporte?')
+    st.write('El índice compara los viajes reales con los esperados. **Por debajo de 1**, en rojo, '
+             'la zona se mueve menos que las que se le parecen.')
+    exigir('python scripts/lake.py gold', 'gold_desajuste_distritos', 'gold_gravedad', 'gold_zonas')
+
+    izquierda, derecha = st.columns(2)
+    with izquierda:
+        provincia = elegir_provincia('prov_falta')
+    tipos = consulta('SELECT DISTINCT tipo_dia FROM gold.gold_desajuste_distritos ORDER BY 1')['tipo_dia'].tolist()
+    with derecha:
+        tipo = st.selectbox('Tipo de día', tipos, format_func=lambda t: TIPOS.get(t, t))
+
+    datos = consulta('''
+        SELECT s.*, z.nombre_municipio_mitma, z.lon, z.lat, CASE WHEN ? <> 0 THEN z.geojson END AS geojson
+        FROM gold.gold_desajuste_distritos s
+        JOIN gold.gold_zonas z ON z.distrito_id = s.distrito_id
+        WHERE s.tipo_dia = ? AND (? = 0 OR s.codigo_provincia = ?)
+        ORDER BY s.puesto_peor_servido_poblacion NULLS LAST''', provincia, tipo, provincia, provincia)
+    if datos.empty:
+        st.info('No hay distritos con estos filtros.')
+        return
+    # log2: la mitad de lo esperado y el doble quedan igual de lejos del 1.
+    datos['color'] = [color(math.log2(i) / 1.5 if i > 0 else -1) for i in datos['indice_servicio']]
+    datos['texto'] = [f'{f.nombre_distrito}\nÍndice {miles(f.indice_servicio, 2)}\n'
+                      f'Reales {miles(f.viajes_reales)} · Modelo {miles(f.viajes_estimados)}'
+                      + ('\nAtípico: fuera del ranking' if f.atipico else '') for f in datos.itertuples()]
+
+    mapa, ranking = st.columns([3, 2])
+    with mapa:
+        mapa_zonas(datos, provincia)
+        st.caption('Rojo: menos viajes de lo esperado. Gris: lo esperado. Azul: más de lo esperado.')
+    normales = datos[~datos['atipico'].astype(bool)]
+    with ranking:
+        st.subheader('Zonas a revisar primero')
+        st.dataframe(pd.DataFrame({
+            'Distrito': normales['nombre_distrito'],
+            'Índice': normales['indice_servicio'].map(lambda x: miles(x, 2)),
+            'Población': normales['poblacion'].map(miles)}).head(15), hide_index=True)
+        st.caption('El orden pesa más donde vive más gente.')
+
+    st.subheader('Conexiones más flojas de un distrito')
+    etiquetas = dict(zip(datos['distrito_id'], datos['nombre_distrito']))
+    distrito = st.selectbox('Distrito de origen', list(etiquetas), format_func=etiquetas.get)
+    st.dataframe(consulta('''
+        SELECT z.nombre_distrito AS "Destino", round(g.distancia_km, 1) AS "Distancia (km)",
+               round(g.viajes_reales) AS "Viajes reales", round(g.viajes_estimados) AS "Viajes esperados"
+        FROM gold.gold_gravedad g JOIN gold.gold_zonas z ON z.distrito_id = g.distrito_destino_id
+        WHERE g.distrito_origen_id = ? AND g.tipo_dia = ? AND g.viajes_estimados > g.viajes_reales
+        ORDER BY g.viajes_estimados - g.viajes_reales DESC LIMIT 10''', int(distrito), tipo), hide_index=True)
+    como_se_calcula('''
+- **Viajes esperados = k × población del origen × renta total del destino ÷ distancia².** Hay un k por tipo de día y tramo de distancia.
+- El índice compara cada distrito con los 100 que tienen una demanda esperada más parecida.
+- **No demuestra que falte un tren o un autobús**: los datos no dicen el medio de transporte. Señala dónde mirar.
+- La renta mide dónde vive la gente, no dónde trabaja. Un polígono industrial puede salir azul por eso.''')
+
+
+# ---------------------------------------------------------------------------------------------
+# 3. Lluvia
+# ---------------------------------------------------------------------------------------------
+def pagina_lluvia():
+    st.title('¿Nos movemos menos cuando llueve?')
+    st.write('Cambio en los viajes de los días de lluvia frente a los días secos del mismo tipo. '
+             'Por debajo de cero, menos viajes.')
+    exigir('python scripts/lake.py gold', 'gold_efecto_lluvia')
+    datos = consulta('SELECT * FROM gold.gold_efecto_lluvia')
+    lluvia = datos[datos['llueve'].astype(bool) & datos['variacion_pct'].notna()].copy()
+    if lluvia.empty:
+        st.info('Con los días cargados, ningún distrito tiene a la vez días de lluvia y días secos del mismo tipo.')
+        return
+
+    nacional = lluvia.groupby('tipo_dia')[['viajes_comparables_lluvia', 'viajes_comparables_seco',
+                                           'distritos_comparables']].sum()
+    for columna, (tipo, fila) in zip(st.columns(len(nacional)), nacional.iterrows()):
+        cambio = 100 * (fila['viajes_comparables_lluvia'] / fila['viajes_comparables_seco'] - 1)
+        columna.metric(TIPOS.get(tipo, tipo), f'{miles(cambio, 1)} %')
+        columna.caption(f'{miles(fila["distritos_comparables"])} distritos comparados')
+
+    tipo = st.selectbox('Tipo de día', sorted(lluvia['tipo_dia'].unique(), key=list(TIPOS).index),
+                        format_func=lambda t: TIPOS.get(t, t))
+    elegido = lluvia[lluvia['tipo_dia'] == tipo].copy()
+    elegido['provincia'] = elegido['codigo_provincia'].map(PROVINCIAS)
+    elegido['signo'] = ['Menos viajes' if v < 0 else 'Más viajes' for v in elegido['variacion_pct']]
+    st.altair_chart(alt.Chart(elegido).mark_bar().encode(
+        x=alt.X('variacion_pct:Q', title='Cambio en los viajes (%)'),
+        y=alt.Y('provincia:N', title=None, sort=alt.EncodingSortField('variacion_pct', order='ascending')),
+        color=alt.Color('signo:N', title=None, legend=alt.Legend(orient='top'),
+                        scale=alt.Scale(domain=['Menos viajes', 'Más viajes'], range=[NARANJA, AZUL])),
+        tooltip=[alt.Tooltip('provincia:N', title='Provincia'),
+                 alt.Tooltip('variacion_pct:Q', title='Cambio (%)', format='.1f'),
+                 alt.Tooltip('dias:Q', title='Días con lluvia'),
+                 alt.Tooltip('distritos_comparables:Q', title='Distritos comparados')],
+    ).properties(height=max(140, 24 * len(elegido))))
+
+    st.subheader('Cuántos datos hay detrás de cada barra')
+    st.dataframe(pd.DataFrame({
+        'Provincia': elegido['provincia'], 'Días con lluvia': elegido['dias'],
+        'Distritos comparados': elegido['distritos_comparables'],
+        'Cambio (%)': elegido['variacion_pct'].map(lambda x: miles(x, 1))}), hide_index=True)
+    inicio, fin = pd.to_datetime(datos['periodo_inicio']).min(), pd.to_datetime(datos['periodo_fin']).max()
+    if (fin - inicio).days < 60:
+        st.warning(f'Datos del {inicio:%d/%m/%Y} al {fin:%d/%m/%Y}. Son muy pocos días para sacar conclusiones: '
+                   'un cambio puede deberse al día de la semana y no a la lluvia.')
+    como_se_calcula('''
+- Un día cuenta como lluvioso desde **1 mm**. Si no hay medición, ese día no se usa.
+- Cada distrito se compara **consigo mismo**: sus días de lluvia contra sus días secos del mismo tipo. Si nunca llovió, o llovió siempre, no entra.
+- AEMET mide la lluvia de 07 h a 07 h y los viajes van de 00 h a 24 h, así que hay un pequeño desfase.
+- Es una asociación, no una prueba de que la lluvia sea la causa.''')
+
+
+# ---------------------------------------------------------------------------------------------
+# 4. Latido
+# ---------------------------------------------------------------------------------------------
+def pagina_latido():
+    st.title('¿Qué zonas se llenan y cuáles se vacían?')
+    st.write('Mueve la hora. En azul, zonas que han ganado gente desde medianoche. En rojo, las que la han perdido.')
+    exigir('python scripts/lake.py gold', 'gold_latido', 'gold_zonas')
+    izquierda, centro, derecha = st.columns(3)
+    with izquierda:
+        provincia = elegir_provincia('prov_latido')
+    tipos = consulta('SELECT DISTINCT tipo_dia FROM gold.gold_latido ORDER BY 1')['tipo_dia'].tolist()
+    with centro:
+        tipo = st.selectbox('Tipo de día', tipos, format_func=lambda t: TIPOS.get(t, t))
+    with derecha:
+        hora = st.slider('Hora', 0, 23, 11, format='%d h')
+
+    datos = consulta('''
+        SELECT l.distrito_id, z.nombre_distrito, z.poblacion, l.saldo_acumulado, l.saldo_por_1000_hab,
+               z.lon, z.lat, CASE WHEN ? <> 0 THEN z.geojson END AS geojson
+        FROM gold.gold_latido l JOIN gold.gold_zonas z ON z.distrito_id = l.distrito_id
+        WHERE l.tipo_dia = ? AND l.hora = ? AND (? = 0 OR z.codigo_provincia = ?)
+          AND l.saldo_por_1000_hab IS NOT NULL
+        ORDER BY l.saldo_por_1000_hab DESC''', provincia, tipo, hora, provincia, provincia)
+    if datos.empty:
+        st.info('No hay distritos con estos filtros.')
+        return
+    # Raíz cuadrada: sin ella, unos pocos distritos extremos dejarían el resto en gris.
+    datos['color'] = [color(math.copysign(math.sqrt(abs(v) / 500), v)) for v in datos['saldo_por_1000_hab']]
+    datos['texto'] = [f'{f.nombre_distrito}\n{miles(f.saldo_por_1000_hab)} por cada 1.000 habitantes\n'
+                      f'Saldo: {miles(f.saldo_acumulado)} viajes' for f in datos.itertuples()]
+    mapa, listas = st.columns([3, 2])
+    with mapa:
+        mapa_zonas(datos, provincia)
+    with listas:
+        for titulo, filas in (('Más se llenan', datos.head(6)), ('Más se vacían', datos.tail(6).iloc[::-1])):
+            st.subheader(titulo)
+            st.dataframe(pd.DataFrame({
+                'Distrito': filas['nombre_distrito'],
+                'Por 1.000 hab.': filas['saldo_por_1000_hab'].map(miles)}), hide_index=True)
+
+    etiquetas = dict(zip(datos['distrito_id'], datos['nombre_distrito']))
+    distrito = st.selectbox('Ver un distrito durante todo el día', list(etiquetas), format_func=etiquetas.get)
+    dia = consulta('SELECT hora, saldo_por_1000_hab AS saldo FROM gold.gold_latido '
+                   'WHERE distrito_id = ? AND tipo_dia = ? ORDER BY hora', int(distrito), tipo)
+    st.altair_chart(alt.Chart(dia).mark_area(line={'color': AZUL}, color=AZUL, opacity=0.25).encode(
+        x=alt.X('hora:Q', title='Hora', scale=alt.Scale(domain=[0, 23])),
+        y=alt.Y('saldo:Q', title='Saldo por 1.000 habitantes'),
+        tooltip=[alt.Tooltip('hora:Q', title='Hora'), alt.Tooltip('saldo:Q', title='Saldo', format=',.0f')],
+    ).properties(height=260))
+    como_se_calcula('''
+- Saldo = viajes que entran menos viajes que salen, sumados desde las 00 h. Los viajes internos no cuentan.
+- Se divide entre la población para poder comparar distritos grandes y pequeños.
+- Son viajes contados por su hora de salida. No es la población exacta que hay a cada hora.''')
+
+
+# ---------------------------------------------------------------------------------------------
+PAGINAS = {'Día típico': pagina_dia_tipico, 'Dónde falta transporte': pagina_desajuste,
+           'Efecto de la lluvia': pagina_lluvia, 'Latido de la ciudad': pagina_latido}
+
+
+def main():
+    st.set_page_config(page_title='Movilidad en España', layout='wide')
+    pagina = st.sidebar.radio('Pregunta', list(PAGINAS))
+    st.sidebar.caption('Datos: MITMA, INE, AEMET y BOE. Grupo 10.')
+    if version_lake() is None:
+        st.error('No encuentro el lake. Carga antes Bronce, Silver y Gold (ver README).')
+        st.stop()
+    PAGINAS[pagina]()
+
+
+if __name__ == '__main__':
+    main()

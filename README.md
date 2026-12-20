@@ -179,6 +179,19 @@ python scripts/graficos.py
 python scripts/graficos.py --tipo-dia no_laborable
 ```
 
+## Dashboards
+
+Una app de Streamlit con cuatro páginas: día típico, dónde falta transporte, efecto de la lluvia
+y latido de la ciudad. Solo lee el lake. Las tablas nuevas están en `sql/gold/05` a `09`, y los
+grupos de días (k-means) los guarda `scripts/clustering.py` también en el lake.
+
+```bash
+~/.local/bin/uv pip install -r requirements-dashboards.txt
+python scripts/lake.py gold
+python scripts/clustering.py
+streamlit run scripts/dashboard.py   # http://localhost:8501
+```
+
 ## Decisiones de silver
 
 La [guía de Silver](docs/silver.md) describe las claves y los enlaces de las seis tablas,
