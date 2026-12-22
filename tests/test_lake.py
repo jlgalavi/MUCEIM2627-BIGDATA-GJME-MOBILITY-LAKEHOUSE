@@ -204,6 +204,11 @@ class LakeTest(unittest.TestCase):
         self.assertEqual(self.consulta('SELECT distrito_id, atipico, puesto_peor_servido_poblacion IS NOT NULL '
                                        'FROM gold.gold_desajuste_distritos ORDER BY 1'),
                          [(1, False, True), (2, False, True)])
+        # Cada uno se compara con el otro: 3,75 viajes entre su población.
+        self.assertEqual(self.consulta('SELECT distrito_id, viajes_reales, round(viajes_estimados, 6), '
+                                       'round(indice_servicio, 6) FROM gold.gold_desajuste_distritos ORDER BY 1'),
+                         [(1, 3.75, round(3.75 / p2 * p1, 6), round(p2 / p1, 6)),
+                          (2, 3.75, round(3.75 / p1 * p2, 6), round(p1 / p2, 6))])
 
     def test_consultas_guardadas_funcionan(self):
         # Las consultas de sql/consultas, tal como las ejecuta la web.

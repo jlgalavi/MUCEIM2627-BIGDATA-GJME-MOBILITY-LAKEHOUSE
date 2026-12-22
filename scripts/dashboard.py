@@ -80,9 +80,9 @@ def miles(x, decimales=0):
     return f'{x:,.{decimales}f}'.translate(str.maketrans(',.', '.,'))
 
 
-def elegir_provincia(clave, toda='Toda España'):
+def elegir_provincia(clave, toda='Toda España', inicial=0):
     opciones = [0, *sorted(PROVINCIAS, key=PROVINCIAS.get)]
-    return st.selectbox('Provincia', opciones, key=clave,
+    return st.selectbox('Provincia', opciones, key=clave, index=opciones.index(inicial),
                         format_func=lambda c: PROVINCIAS.get(c, toda))
 
 
@@ -139,7 +139,8 @@ def como_se_calcula(texto):
 # ---------------------------------------------------------------------------------------------
 def pagina_dia_tipico():
     st.title('¿Cómo es un día típico?')
-    st.write('Cada línea es un grupo de días que se parecen. Donde sube, se mueve más gente.')
+    st.write('Cada línea es un grupo de días con horarios parecidos. Enseña qué parte de los viajes del día '
+             'empieza en cada hora.')
     exigir('python scripts/lake.py gold\npython scripts/clustering.py',
            'gold_perfil_horario', 'gold_dias_clustering', 'gold_clusters_resumen', 'gold_zonas')
 
@@ -148,14 +149,15 @@ def pagina_dia_tipico():
 
     izquierda, centro, derecha = st.columns(3)
     with izquierda:
-        provincia = elegir_provincia('prov_dia')
+        provincia = elegir_provincia('prov_dia', inicial=46)
     with centro:
         grupo = st.selectbox('Grupo de días en el mapa', list(nombres), format_func=nombres.get)
     with derecha:
         hora = st.slider('Hora en el mapa', 0, 23, 8, format='%d h')
 
     curva = consulta('''
-        SELECT c.cluster_id, p.hora, sum(p.viajes) / count(DISTINCT p.fecha) AS viajes
+        SELECT c.cluster_id, p.hora, sum(p.viajes) / count(DISTINCT p.fecha) AS viajes,
+               100 * sum(p.viajes) / sum(sum(p.viajes)) OVER (PARTITION BY c.cluster_id) AS pct
         FROM gold.gold_perfil_horario p
         JOIN gold.gold_dias_clustering c ON c.fecha = p.fecha
         WHERE ? = 0 OR p.codigo_provincia = ?
@@ -163,13 +165,18 @@ def pagina_dia_tipico():
     curva['grupo'] = curva['cluster_id'].map(nombres)
     lineas = alt.Chart(curva).mark_line(strokeWidth=3, point=True).encode(
         x=alt.X('hora:Q', title='Hora', scale=alt.Scale(domain=[0, 23]), axis=alt.Axis(tickCount=12)),
-        y=alt.Y('viajes:Q', title='Viajes en un día medio'),
-        color=alt.Color('grupo:N', title=None, sort=list(nombres.values()), legend=alt.Legend(orient='top'),
+        y=alt.Y('pct:Q', title='% de los viajes del día'),
+        color=alt.Color('grupo:N', title=None, sort=list(nombres.values()), legend=alt.Legend(orient='top', labelLimit=0),
                         scale=alt.Scale(domain=list(nombres.values()), range=COLORES[:len(nombres)])),
         tooltip=[alt.Tooltip('grupo:N', title='Grupo'), alt.Tooltip('hora:Q', title='Hora'),
+                 alt.Tooltip('pct:Q', title='% del día', format='.1f'),
                  alt.Tooltip('viajes:Q', title='Viajes', format=',.0f')])
     marca = alt.Chart(pd.DataFrame({'hora': [hora]})).mark_rule(color=GRIS, strokeDash=[4, 4]).encode(x='hora:Q')
     st.altair_chart((lineas + marca).properties(height=340))
+    a_esa_hora = curva[curva['hora'] == hora]
+    for columna, f in zip(st.columns(len(a_esa_hora)), a_esa_hora.itertuples()):
+        columna.metric(f'{f.grupo} · a las {hora} h', f'{miles(f.pct, 1)} % del día', f'{miles(f.viajes)} viajes',
+                       delta_color='off', delta_arrow='off')
 
     mapa, tabla = st.columns([3, 2])
     with mapa:
@@ -215,6 +222,7 @@ def pagina_dia_tipico():
 - Cada día se convierte en 24 porcentajes: qué parte de sus viajes empieza en cada hora.
 - **K-means** junta los días con formas parecidas. El calendario no entra en el cálculo: se enseña en la tabla para comprobar si los grupos tienen sentido.
 - Los grupos se calculan con toda España. El filtro de provincia cambia las curvas, no los grupos.
+- Una semana no basta para ver festivos o verano: hacen falta más meses.
 - El número de grupos es el que mejor separa los días según el coeficiente de silueta.''')
 
 
@@ -229,9 +237,9 @@ def nombre_grupo(fila):
 # ---------------------------------------------------------------------------------------------
 def pagina_desajuste():
     st.title('¿Dónde falta más transporte?')
-    st.write('El índice compara los viajes reales con los esperados. **Por debajo de 1**, en rojo, '
-             'la zona se mueve menos que las que se le parecen.')
-    exigir('python scripts/lake.py gold', 'gold_desajuste_distritos', 'gold_gravedad', 'gold_zonas')
+    st.write('Comparamos cada distrito con los 100 que más se le parecen. **En rojo** (índice por debajo de 1), '
+             'la gente se mueve menos que en ellos.')
+    exigir('python scripts/lake.py gold', 'gold_desajuste_distritos', 'gold_distritos_parecidos', 'gold_zonas')
 
     izquierda, derecha = st.columns(2)
     with izquierda:
@@ -252,7 +260,7 @@ def pagina_desajuste():
     # log2: la mitad de lo esperado y el doble quedan igual de lejos del 1.
     datos['color'] = [color(math.log2(i) / 1.5 if i > 0 else -1) for i in datos['indice_servicio']]
     datos['texto'] = [f'{f.nombre_distrito}\nÍndice {miles(f.indice_servicio, 2)}\n'
-                      f'Reales {miles(f.viajes_reales)} · Modelo {miles(f.viajes_estimados)}'
+                      f'Reales {miles(f.viajes_reales)} · Esperados {miles(f.viajes_estimados)}'
                       + ('\nAtípico: fuera del ranking' if f.atipico else '') for f in datos.itertuples()]
 
     mapa, ranking = st.columns([3, 2])
@@ -268,18 +276,48 @@ def pagina_desajuste():
             'Población': normales['poblacion'].map(miles)}).head(15), hide_index=True)
         st.caption('El orden pesa más donde vive más gente.')
 
-    st.subheader('Conexiones más flojas de un distrito')
-    etiquetas = dict(zip(datos['distrito_id'], datos['nombre_distrito']))
-    distrito = st.selectbox('Distrito de origen', list(etiquetas), format_func=etiquetas.get)
-    st.dataframe(consulta('''
-        SELECT z.nombre_distrito AS "Destino", round(g.distancia_km, 1) AS "Distancia (km)",
-               round(g.viajes_reales) AS "Viajes reales", round(g.viajes_estimados) AS "Viajes esperados"
-        FROM gold.gold_gravedad g JOIN gold.gold_zonas z ON z.distrito_id = g.distrito_destino_id
-        WHERE g.distrito_origen_id = ? AND g.tipo_dia = ? AND g.viajes_estimados > g.viajes_reales
-        ORDER BY g.viajes_estimados - g.viajes_reales DESC LIMIT 10''', int(distrito), tipo), hide_index=True)
+    st.subheader('¿Por qué sale así un distrito?')
+    etiquetas = dict(zip(normales['distrito_id'], normales['nombre_distrito']))
+    if not etiquetas:
+        return
+    distrito = int(st.selectbox('Distrito', list(etiquetas), format_func=etiquetas.get))
+    ficha = normales.set_index('distrito_id').loc[distrito]
+    propio, esperado = ficha['viajes_reales'] / ficha['poblacion'], ficha['viajes_estimados'] / ficha['poblacion']
+    uno, dos, tres = st.columns(3)
+    uno.metric('Viajes por habitante y día', miles(propio, 2))
+    dos.metric('En sus 100 parecidos (mediana)', miles(esperado, 2))
+    tres.metric('Índice', miles(ficha['indice_servicio'], 2), f'{miles(100 * (ficha["indice_servicio"] - 1))} %')
+
+    parecidos = consulta('''
+        SELECT p.puesto, z.nombre_distrito, z.poblacion, z.renta_neta_media_persona_eur AS renta,
+               z.habitantes_km2, s.viajes_reales / s.poblacion AS viajes_persona
+        FROM gold.gold_distritos_parecidos p
+        JOIN gold.gold_desajuste_distritos s ON s.distrito_id = p.parecido_id AND s.tipo_dia = p.tipo_dia
+        JOIN gold.gold_zonas z ON z.distrito_id = p.parecido_id
+        WHERE p.distrito_id = ? AND p.tipo_dia = ? ORDER BY p.puesto''', distrito, tipo)
+    grafico, lista = st.columns([3, 2])
+    with grafico:
+        barras = alt.Chart(parecidos).mark_bar(color=GRIS).encode(
+            x=alt.X('viajes_persona:Q', bin=alt.Bin(maxbins=25), title='Viajes por habitante y día'),
+            y=alt.Y('count():Q', title='Número de distritos parecidos'))
+        lineas = alt.Chart(pd.DataFrame({'x': [propio, esperado], 'Línea': ['Este distrito', 'Mediana de los parecidos']})
+                           ).mark_rule(strokeWidth=3).encode(
+            x='x:Q', color=alt.Color('Línea:N', legend=alt.Legend(orient='top', title=None), scale=alt.Scale(
+                domain=['Este distrito', 'Mediana de los parecidos'], range=[NARANJA, AZUL])))
+        st.altair_chart((barras + lineas).properties(height=300))
+        st.caption('Cada barra cuenta distritos parecidos. Si la línea naranja queda a la izquierda, '
+                   'aquí la gente se mueve menos que en ellos.')
+    with lista:
+        st.write('**Los 8 que más se le parecen**')
+        primeros = parecidos.head(8)
+        st.dataframe(pd.DataFrame({
+            'Distrito': primeros['nombre_distrito'],
+            'Viajes/hab.': primeros['viajes_persona'].map(lambda x: miles(x, 2)), 'Población': primeros['poblacion'].map(miles),
+            'Renta (€)': primeros['renta'].map(miles), 'Hab./km²': primeros['habitantes_km2'].map(miles)}), hide_index=True)
     como_se_calcula('''
-- **Viajes esperados = k × población del origen × renta total del destino ÷ distancia².** Hay un k por tipo de día y tramo de distancia.
-- El índice compara cada distrito con los 100 que tienen una demanda esperada más parecida.
+- **Mapa y ranking:** cada distrito se compara con los 100 que más se le parecen en población, renta, densidad y demanda cercana. Índice = viajes reales ÷ los que haría si su gente se moviera como la de los parecidos.
+- Los viajes dentro del propio distrito no cuentan. Por eso las ciudades que son un solo distrito, como Teruel, salen peor de lo que están.
+- Las zonas con 0 viajes son falta de muestra del MITMA y quedan fuera del ranking.
 - **No demuestra que falte un tren o un autobús**: los datos no dicen el medio de transporte. Señala dónde mirar.
 - La renta mide dónde vive la gente, no dónde trabaja. Un polígono industrial puede salir azul por eso.''')
 
@@ -346,7 +384,7 @@ def pagina_latido():
     exigir('python scripts/lake.py gold', 'gold_latido', 'gold_zonas')
     izquierda, centro, derecha = st.columns(3)
     with izquierda:
-        provincia = elegir_provincia('prov_latido')
+        provincia = elegir_provincia('prov_latido', inicial=46)
     tipos = consulta('SELECT DISTINCT tipo_dia FROM gold.gold_latido ORDER BY 1')['tipo_dia'].tolist()
     with centro:
         tipo = st.selectbox('Tipo de día', tipos, format_func=lambda t: TIPOS.get(t, t))
@@ -381,6 +419,10 @@ def pagina_latido():
     distrito = st.selectbox('Ver un distrito durante todo el día', list(etiquetas), format_func=etiquetas.get)
     dia = consulta('SELECT hora, saldo_por_1000_hab AS saldo FROM gold.gold_latido '
                    'WHERE distrito_id = ? AND tipo_dia = ? ORDER BY hora', int(distrito), tipo)
+    pico = dia.loc[dia['saldo'].abs().idxmax()]
+    signo = 'más' if pico['saldo'] > 0 else 'menos'
+    st.write(f'**{etiquetas[distrito]}**, a las **{int(pico["hora"])} h**: desde medianoche han entrado '
+             f'**{miles(abs(pico["saldo"]))}** viajes {signo} de los que han salido, por cada 1.000 habitantes.')
     st.altair_chart(alt.Chart(dia).mark_area(line={'color': AZUL}, color=AZUL, opacity=0.25).encode(
         x=alt.X('hora:Q', title='Hora', scale=alt.Scale(domain=[0, 23])),
         y=alt.Y('saldo:Q', title='Saldo por 1.000 habitantes'),
@@ -393,8 +435,10 @@ def pagina_latido():
 
 
 # ---------------------------------------------------------------------------------------------
-PAGINAS = {'Día típico': pagina_dia_tipico, 'Dónde falta transporte': pagina_desajuste,
-           'Efecto de la lluvia': pagina_lluvia, 'Latido de la ciudad': pagina_latido}
+# La lluvia (pagina_lluvia) queda fuera del menú hasta tener más meses: con una semana, el efecto
+# se confunde con el día (llovió más el sábado que el domingo).
+PAGINAS = {'Latido de la ciudad': pagina_latido, 'Día típico': pagina_dia_tipico,
+           'Dónde falta transporte': pagina_desajuste}
 
 
 def main():
