@@ -327,52 +327,100 @@ def pagina_desajuste():
 # ---------------------------------------------------------------------------------------------
 def pagina_lluvia():
     st.title('¿Nos movemos menos cuando llueve?')
-    st.write('Cambio en los viajes de los días de lluvia frente a los días secos del mismo tipo. '
-             'Por debajo de cero, menos viajes.')
-    exigir('python scripts/lake.py gold', 'gold_efecto_lluvia')
-    datos = consulta('SELECT * FROM gold.gold_efecto_lluvia')
-    lluvia = datos[datos['llueve'].astype(bool) & datos['variacion_pct'].notna()].copy()
-    if lluvia.empty:
-        st.info('Con los días cargados, ningún distrito tiene a la vez días de lluvia y días secos del mismo tipo.')
+    st.write('Comparamos, **el mismo día**, los distritos donde llovió con los que no. '
+             'Cada uno se mide contra su propio día normal.')
+    exigir('python scripts/lake.py gold', 'gold_lluvia_mismo_dia')
+    datos = consulta('SELECT * FROM gold.gold_lluvia_mismo_dia WHERE diferencia_puntos IS NOT NULL ORDER BY fecha')
+    if datos.empty:
+        st.info('Ningún día tiene a la vez distritos con lluvia y distritos secos.')
         return
+    dias = ('lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo')
+    datos['fecha'] = pd.to_datetime(datos['fecha'])
+    datos['dia'] = [f'{dias[f.dayofweek]} {f:%d/%m}' for f in datos['fecha']]
+    menos = int((datos['diferencia_puntos'] < 0).sum())
+    uno, dos = st.columns(2)
+    uno.metric('Días en que se movieron menos donde llovió', f'{menos} de {len(datos)}')
+    dos.metric('Diferencia en un día mediano', f'{miles(datos["diferencia_puntos"].median(), 1)} puntos')
 
-    nacional = lluvia.groupby('tipo_dia')[['viajes_comparables_lluvia', 'viajes_comparables_seco',
-                                           'distritos_comparables']].sum()
-    for columna, (tipo, fila) in zip(st.columns(len(nacional)), nacional.iterrows()):
-        cambio = 100 * (fila['viajes_comparables_lluvia'] / fila['viajes_comparables_seco'] - 1)
-        columna.metric(TIPOS.get(tipo, tipo), f'{miles(cambio, 1)} %')
-        columna.caption(f'{miles(fila["distritos_comparables"])} distritos comparados')
-
-    tipo = st.selectbox('Tipo de día', sorted(lluvia['tipo_dia'].unique(), key=list(TIPOS).index),
-                        format_func=lambda t: TIPOS.get(t, t))
-    elegido = lluvia[lluvia['tipo_dia'] == tipo].copy()
-    elegido['provincia'] = elegido['codigo_provincia'].map(PROVINCIAS)
-    elegido['signo'] = ['Menos viajes' if v < 0 else 'Más viajes' for v in elegido['variacion_pct']]
-    st.altair_chart(alt.Chart(elegido).mark_bar().encode(
-        x=alt.X('variacion_pct:Q', title='Cambio en los viajes (%)'),
-        y=alt.Y('provincia:N', title=None, sort=alt.EncodingSortField('variacion_pct', order='ascending')),
-        color=alt.Color('signo:N', title=None, legend=alt.Legend(orient='top'),
-                        scale=alt.Scale(domain=['Menos viajes', 'Más viajes'], range=[NARANJA, AZUL])),
-        tooltip=[alt.Tooltip('provincia:N', title='Provincia'),
-                 alt.Tooltip('variacion_pct:Q', title='Cambio (%)', format='.1f'),
-                 alt.Tooltip('dias:Q', title='Días con lluvia'),
-                 alt.Tooltip('distritos_comparables:Q', title='Distritos comparados')],
-    ).properties(height=max(140, 24 * len(elegido))))
-
-    st.subheader('Cuántos datos hay detrás de cada barra')
+    datos['signo'] = ['Menos viajes donde llovió' if d < 0 else 'Más viajes donde llovió' for d in datos['diferencia_puntos']]
+    st.altair_chart(alt.Chart(datos).mark_bar(size=45).encode(
+        x=alt.X('dia:N', title=None, sort=None, axis=alt.Axis(labelAngle=0)),
+        y=alt.Y('diferencia_puntos:Q', title='Lluvia menos seco (puntos)'),
+        color=alt.Color('signo:N', title=None, legend=alt.Legend(orient='top', labelLimit=0), scale=alt.Scale(
+            domain=['Menos viajes donde llovió', 'Más viajes donde llovió'], range=[NARANJA, AZUL])),
+        tooltip=[alt.Tooltip('dia:N', title='Día'), alt.Tooltip('diferencia_puntos:Q', title='Diferencia', format='.1f')],
+    ).properties(height=320))
     st.dataframe(pd.DataFrame({
-        'Provincia': elegido['provincia'], 'Días con lluvia': elegido['dias'],
-        'Distritos comparados': elegido['distritos_comparables'],
-        'Cambio (%)': elegido['variacion_pct'].map(lambda x: miles(x, 1))}), hide_index=True)
-    inicio, fin = pd.to_datetime(datos['periodo_inicio']).min(), pd.to_datetime(datos['periodo_fin']).max()
-    if (fin - inicio).days < 60:
-        st.warning(f'Datos del {inicio:%d/%m/%Y} al {fin:%d/%m/%Y}. Son muy pocos días para sacar conclusiones: '
-                   'un cambio puede deberse al día de la semana y no a la lluvia.')
+        'Día': datos['dia'], 'Distritos con lluvia': datos['distritos_lluvia'], 'Distritos secos': datos['distritos_seco'],
+        'Con lluvia, frente a lo normal': datos['lluvia_pct'].map(lambda x: f'{miles(x, 1)} %'),
+        'Secos, frente a lo normal': datos['seco_pct'].map(lambda x: f'{miles(x, 1)} %'),
+        'Diferencia (puntos)': datos['diferencia_puntos'].map(lambda x: miles(x, 1))}), hide_index=True)
+    if len(datos) < 30:
+        st.warning(f'Solo hay {len(datos)} días con lluvia en algún sitio. El efecto es pequeño y hay que '
+                   'confirmarlo con más meses.')
     como_se_calcula('''
-- Un día cuenta como lluvioso desde **1 mm**. Si no hay medición, ese día no se usa.
-- Cada distrito se compara **consigo mismo**: sus días de lluvia contra sus días secos del mismo tipo. Si nunca llovió, o llovió siempre, no entra.
+- Un día cuenta como lluvioso desde **1 mm**. La lluvia de cada distrito es la de la estación de AEMET más cercana con datos.
+- «Normal» es la mediana de viajes de ese mismo distrito en días del mismo tipo (laborable o fin de semana).
+- Se compara dentro del mismo día para no confundir la lluvia con que sea sábado o domingo.
 - AEMET mide la lluvia de 07 h a 07 h y los viajes van de 00 h a 24 h, así que hay un pequeño desfase.
-- Es una asociación, no una prueba de que la lluvia sea la causa.''')
+- Es una asociación, no una prueba: la lluvia cae por regiones y allí podía pasar otra cosa ese día.''')
+
+
+# ---------------------------------------------------------------------------------------------
+# Renta
+# ---------------------------------------------------------------------------------------------
+def pagina_renta():
+    st.title('¿Se mueve más la gente donde hay más renta?')
+    st.write('Ordenamos los distritos de menos a más renta y los partimos en cinco grupos iguales.')
+    exigir('python scripts/lake.py gold', 'gold_renta_movilidad')
+    tipo = st.selectbox('Tipo de día', ['laborable', 'no_laborable'], format_func=TIPOS.get)
+    datos = consulta('''
+        SELECT grupo_renta, count(*) AS distritos, min(renta_eur) AS desde, max(renta_eur) AS hasta,
+               quantile_cont(viajes_habitante, 0.25) AS p25, median(viajes_habitante) AS mediana,
+               quantile_cont(viajes_habitante, 0.75) AS p75
+        FROM gold.gold_renta_movilidad WHERE tipo_dia = ? GROUP BY grupo_renta ORDER BY grupo_renta''', tipo)
+    if len(datos) < 5:
+        st.info('No hay distritos suficientes de este tipo de día.')
+        return
+    nombres = ['1 · menos renta', '2', '3', '4', '5 · más renta']
+    datos['grupo'] = [nombres[g - 1] for g in datos['grupo_renta']]
+    pobre, rico = datos['mediana'].iloc[0], datos['mediana'].iloc[-1]
+    uno, dos, tres = st.columns(3)
+    uno.metric('Menos renta: viajes por habitante', miles(pobre, 2))
+    dos.metric('Más renta: viajes por habitante', miles(rico, 2))
+    tres.metric('Diferencia', f'{100 * (rico / pobre - 1):+.0f} %')
+
+    base = alt.Chart(datos).encode(x=alt.X('grupo:N', title='Grupo de renta', sort=nombres, axis=alt.Axis(labelAngle=0)))
+    barras = base.mark_bar(color=AZUL, size=60).encode(
+        y=alt.Y('mediana:Q', title='Viajes por habitante y día'),
+        tooltip=[alt.Tooltip('mediana:Q', title='Mediana', format='.2f'), alt.Tooltip('desde:Q', title='Renta desde (€)', format=',.0f'),
+                 alt.Tooltip('hasta:Q', title='Renta hasta (€)', format=',.0f'), alt.Tooltip('distritos:Q', title='Distritos')])
+    rango = base.mark_rule(color='#1f2733', strokeWidth=2).encode(y='p25:Q', y2='p75:Q')
+    st.altair_chart((barras + rango).properties(height=320))
+    st.caption('La barra es la mediana. La línea negra va del 25 % al 75 % de los distritos: hay mucha variedad en cada grupo.')
+
+    st.subheader('¿No será porque en las ciudades hay más renta?')
+    st.write('Lo comprobamos por separado en zonas poco, medio y muy densas. En cada una, de menos a más renta:')
+    densidad = consulta('''
+        SELECT grupo_densidad, tercio, median(viajes_habitante) AS mediana
+        FROM (SELECT *, ntile(3) OVER (PARTITION BY grupo_densidad ORDER BY renta_eur) AS tercio
+              FROM gold.gold_renta_movilidad WHERE tipo_dia = ?)
+        GROUP BY ALL ORDER BY ALL''', tipo)
+    zonas, rentas = ['Poco densas', 'Intermedias', 'Muy densas'], ['Menos renta', 'Renta media', 'Más renta']
+    densidad['zona'] = [zonas[g - 1] for g in densidad['grupo_densidad']]
+    densidad['renta'] = [rentas[g - 1] for g in densidad['tercio']]
+    st.altair_chart(alt.Chart(densidad).mark_bar().encode(
+        x=alt.X('zona:N', title=None, sort=zonas, axis=alt.Axis(labelAngle=0)), xOffset=alt.XOffset('renta:N', sort=rentas),
+        y=alt.Y('mediana:Q', title='Viajes por habitante y día'),
+        color=alt.Color('renta:N', title=None, sort=rentas, legend=alt.Legend(orient='top'),
+                        scale=alt.Scale(domain=rentas, range=['#a9c9f3', '#5b9be8', '#1a5fb0'])),
+        tooltip=[alt.Tooltip('zona:N', title='Zona'), alt.Tooltip('renta:N', title='Renta'),
+                 alt.Tooltip('mediana:Q', title='Viajes por habitante', format='.2f')]).properties(height=300))
+    como_se_calcula('''
+- La renta es la **renta neta media por persona** del INE en cada distrito, en 2023.
+- Viajes por habitante = viajes que salen del distrito, con los internos, entre su población.
+- También cuentan los viajes de gente que no vive allí. En zonas de oficinas o comercio eso sube la cifra.
+- Son datos de distritos, no de personas: no podemos decir que alguien viaje más por ganar más.''')
 
 
 # ---------------------------------------------------------------------------------------------
@@ -435,10 +483,9 @@ def pagina_latido():
 
 
 # ---------------------------------------------------------------------------------------------
-# La lluvia (pagina_lluvia) queda fuera del menú hasta tener más meses: con una semana, el efecto
-# se confunde con el día (llovió más el sábado que el domingo).
 PAGINAS = {'Latido de la ciudad': pagina_latido, 'Día típico': pagina_dia_tipico,
-           'Dónde falta transporte': pagina_desajuste}
+           'Dónde falta transporte': pagina_desajuste, 'Renta y movilidad': pagina_renta,
+           'Efecto de la lluvia': pagina_lluvia}
 
 
 def main():

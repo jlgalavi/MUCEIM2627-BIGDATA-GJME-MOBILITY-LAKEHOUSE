@@ -181,8 +181,8 @@ python scripts/graficos.py --tipo-dia no_laborable
 
 ## Dashboards
 
-Una app de Streamlit con tres páginas: latido de la ciudad, día típico y dónde falta transporte.
-La de lluvia está hecha, pero fuera del menú hasta tener más meses. Solo lee el lake. Las tablas nuevas están en `sql/gold/05` a `09`, y los
+Una app de Streamlit con cinco páginas: latido de la ciudad, día típico, dónde falta transporte,
+renta y movilidad, y efecto de la lluvia. Solo lee el lake. Las tablas nuevas están en `sql/gold/05` a `11`, y los
 grupos de días (k-means) los guarda `scripts/clustering.py` también en el lake.
 
 ```bash

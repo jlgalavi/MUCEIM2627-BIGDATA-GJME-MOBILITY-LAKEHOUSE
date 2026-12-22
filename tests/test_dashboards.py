@@ -50,6 +50,16 @@ class GoldDashboardsTest(unittest.TestCase):
                                        'FROM gold.gold_efecto_lluvia ORDER BY llueve'),
                          [(False, 2, 2, None), (True, 2, 2, -24.19)])
 
+    def test_renta_viajes_por_habitante(self):
+        # 01001: 1.200 habitantes y 15.000 €. Mediana de 3,75 y 1,875 viajes.
+        self.assertEqual(self.consulta('SELECT renta_eur, round(viajes_habitante * 1200, 4) '
+                                       'FROM gold.gold_renta_movilidad WHERE distrito_id = 1'), [(15000.0, 2.8125)])
+
+    def test_lluvia_mismo_dia_necesita_los_dos_grupos(self):
+        # El jueves no llueve en ningún sitio y el viernes llueve en todos: no hay con qué comparar.
+        self.assertEqual(self.consulta('SELECT distritos_lluvia, distritos_seco, diferencia_puntos '
+                                       'FROM gold.gold_lluvia_mismo_dia ORDER BY fecha'), [(0, 2, None), (2, 0, None)])
+
     def test_latido(self):
         # Media de los dos días: 01001 pierde 2,8125 viajes y tiene 1.200 habitantes.
         self.assertEqual(self.consulta('SELECT distrito_id, hora, round(saldo_acumulado, 4), round(saldo_por_1000_hab, 4) '
