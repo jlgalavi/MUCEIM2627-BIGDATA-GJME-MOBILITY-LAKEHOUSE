@@ -54,9 +54,9 @@ PREGUNTAS = {
         GROUP BY ALL ORDER BY viajes DESC LIMIT 10''',
     'Dónde falta transporte (modelo, calculado con todos los días cargados)': '''
         SELECT z.nombre_distrito AS distrito, g.tipo_dia, round(g.indice_servicio, 2) AS indice_servicio,
-               g.atipico, g.puesto_peor_servido_poblacion AS puesto_en_espana
+               g.puesto_peor_servido_poblacion AS puesto_en_espana
         FROM gold.gold_desajuste_distritos g JOIN zonas z USING (distrito_id)
-        WHERE g.tipo_dia = 'laborable' ORDER BY g.indice_servicio LIMIT 10''',
+        WHERE g.tipo_dia = 'laborable' AND NOT g.atipico ORDER BY g.indice_servicio LIMIT 10''',
 }
 
 
