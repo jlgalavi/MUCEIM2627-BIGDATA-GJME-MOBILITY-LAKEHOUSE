@@ -214,6 +214,19 @@ class LakeTest(unittest.TestCase):
                          [(1, 3.75, round(3.75 / p2 * p1, 6), round(p2 / p1, 6)),
                           (2, 3.75, round(3.75 / p1 * p2, 6), round(p1 / p2, 6))])
 
+    def test_dias_sin_muestra_no_cuentan_como_cero(self):
+        # El viernes 10 el distrito 1 no tiene ningún viaje: ese día no tiene muestra.
+        self.config['fin'] = '2023-03-10'
+        self.escribir_viajes(VIAJES_9_MARZO + '20230309|10|01002|01001|NA|2\n20230309|10|01002|01002|NA|6\n')
+        self.escribir_viajes('fecha|periodo|origen|destino|edad|viajes\n20230310|09|01002|FR101|NA|4\n', '20230310')
+        self.ejecutar('bronze', 'silver', 'gold')
+        self.assertEqual(self.consulta('SELECT distrito_origen_id, distrito_destino_id, viajes_dia_medio, '
+                                       'dias_con_viajes, dias_del_tipo FROM gold.gold_demanda_real ORDER BY 1, 2'),
+                         [(1, 2, 3.75, 1, 1),   # falta el origen el viernes: divide entre 1
+                          (2, 1, 2.0, 1, 1),    # falta el destino
+                          (2, 2, 3.0, 1, 2),    # hay muestra los dos días: el viernes es un 0
+                          (2, 3, 4.0, 2, 2)])
+
     def test_consultas_guardadas_funcionan(self):
         # Las consultas de sql/consultas, tal como las ejecuta la web.
         self.ejecutar('bronze', 'silver')

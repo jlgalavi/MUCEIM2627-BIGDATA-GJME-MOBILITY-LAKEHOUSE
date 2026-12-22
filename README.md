@@ -183,6 +183,7 @@ Todo se calcula en SQL dentro del lake (`sql/gold/02` a `04`); Python solo dibuj
 
 - **Segmentado**: un `k` por tipo de día y banda de distancia (0-2, 2-5, 5-10, 10-25, 25-50, 50-100, 100-300, >300 km).
 - **Robusto**: `k` es la mediana de real / (P·E/d²), no mínimos cuadrados. Los atípicos se detectan con la MAD y quedan fuera del ranking.
+- **Sin muestra no es cero**: si un distrito no tiene ningún viaje un día, ese día no entra en su media.
 - **Comparación justa**: cada distrito se compara con sus 100 distritos más parecidos en población, renta, densidad y demanda cercana (la del modelo gravitacional por habitante). El índice es real / esperado según esos parecidos.
 - `P` = población del origen; `E` = renta total del destino (población x renta media), como aproximación de la actividad económica.
 
