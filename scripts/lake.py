@@ -15,6 +15,7 @@ import csv
 from datetime import date, datetime, timedelta, timezone
 from hashlib import file_digest, sha256
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -29,11 +30,13 @@ import duckdb
 from calendario_2023 import ARCHIVOS_CARGA, BOE, URL_BOE
 
 RAIZ = Path(__file__).resolve().parents[1]
+# Airflow indica aquí la configuración de cada ejecución.
+CONFIG = Path(os.environ.get('LAKE_CONFIG', RAIZ / 'config/lake.toml'))
 MITMA = 'https://movilidad-opendata.mitma.es/'
 INE = 'https://www.ine.es/jaxiT3/files/t/es/csv_bdsc/'
 
 
-def leer_config(ruta=RAIZ / 'config/lake.toml'):
+def leer_config(ruta=CONFIG):
     config = tomllib.loads(Path(ruta).read_text(encoding='utf-8'))
     # Las rutas del fichero de configuración son relativas a la carpeta del proyecto.
     config['datos'] = (RAIZ / config['datos']).resolve()
@@ -748,7 +751,7 @@ def ui(config):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('paso', choices=['descargar', 'bronze', 'cobertura', 'silver', 'gold', 'comprobar', 'ui'])
-    parser.add_argument('--config', type=Path, default=RAIZ / 'config/lake.toml')
+    parser.add_argument('--config', type=Path, default=CONFIG)
     parser.add_argument('--fuente', choices=[*REFERENCIAS, *DIARIAS], help='bronze: carga solo la tabla elegida')
     parser.add_argument('--recargar', action='store_true',
                         help='bronze: reprocesa los lotes seleccionados, incluidos los modificados o sin huella')
