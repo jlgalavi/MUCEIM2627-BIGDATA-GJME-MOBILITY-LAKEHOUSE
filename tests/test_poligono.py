@@ -1,6 +1,8 @@
 """Pruebas de scripts/poligono.py con los datos inventados de test_lake."""
 from contextlib import redirect_stdout
 import io
+import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -32,6 +34,24 @@ class PoligonoTest(unittest.TestCase):
         falta = self.responder(ZONA, '2023-03-09', '2023-03-09').split('Dónde falta transporte')[1]
         self.assertIn('Amurrio', falta)
         self.assertNotIn('Alegría-Dulantzi', falta)
+
+    def test_elegir_lake(self):
+        otra = self.config['lake']
+        self.config['lake'] = otra.with_name('no_existe')
+        with self.assertRaisesRegex(SystemExit, 'no hay ningún lake'):
+            self.responder(ZONA, '2023-03-09', '2023-03-09')
+        salida = self.responder(ZONA, '2023-03-09', '2023-03-09', str(otra))
+        self.assertIn(f'Lake: {otra.resolve()}', salida)
+        self.assertIn('Viajes por día y sentido', salida)
+
+    def test_linea_de_comandos(self):
+        # Un WKT con coordenadas negativas no se confunde con una opción.
+        orden = [sys.executable, str(lake.RAIZ / 'scripts/poligono.py'), ZONA, '2023-03-09', '2023-03-09']
+        for lugar in (3, 5):
+            proceso = subprocess.run([*orden[:lugar - 1], '--lake', str(self.config['lake']), *orden[lugar - 1:]],
+                                     capture_output=True, text=True)
+            self.assertEqual(proceso.returncode, 0, proceso.stderr)
+            self.assertIn('Tiempo total', proceso.stdout)
 
 
 if __name__ == '__main__':

@@ -3,9 +3,13 @@
     python scripts/poligono.py "POLYGON((-4.6 36.6, -4.3 36.6, -4.3 36.8, -4.6 36.8, -4.6 36.6))" 2023-03-09 2023-03-15
 
 Entran los distritos que tocan el polígono, enteros. Solo lee el lake.
+
+Lee el lake de config/lake.toml. Para leer otro, por ejemplo el que carga Airflow:
+
+    python scripts/poligono.py --lake data/lakehouse_airflow "POLYGON(...)" 2023-03-09 2023-03-15
 """
+import argparse
 from contextlib import closing
-import sys
 import time
 
 import lake
@@ -60,9 +64,15 @@ PREGUNTAS = {
 }
 
 
-def main(wkt, inicio, fin):
+def main(wkt, inicio, fin, carpeta=None):
     comienzo = time.perf_counter()
-    with closing(lake.conectar(lake.leer_config(), solo_lectura=True)) as con:
+    config = lake.leer_config()
+    if carpeta:
+        config['lake'] = (lake.RAIZ / carpeta).resolve()
+    print('Lake:', config['lake'])
+    if not (config['lake'] / 'catalogo.ducklake').is_file():
+        raise SystemExit('En esa carpeta no hay ningún lake (falta catalogo.ducklake). Revisa --lake o carga los datos.')
+    with closing(lake.conectar(config, solo_lectura=True)) as con:
         # Las tablas temporales viven en memoria, no en el lake.
         con.execute(ZONAS, [wkt])
         if not con.execute('SELECT count(*) FROM zonas').fetchall()[0][0]:
@@ -77,6 +87,10 @@ def main(wkt, inicio, fin):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 4:
-        raise SystemExit(__doc__)
-    main(*sys.argv[1:])
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('wkt', help='polígono en WKT, longitud latitud')
+    parser.add_argument('inicio', help='primer día, AAAA-MM-DD')
+    parser.add_argument('fin', help='último día, AAAA-MM-DD')
+    parser.add_argument('--lake', help='carpeta del lake, relativa a la del proyecto (por defecto, la de config/lake.toml)')
+    argumentos = parser.parse_args()
+    main(argumentos.wkt, argumentos.inicio, argumentos.fin, argumentos.lake)

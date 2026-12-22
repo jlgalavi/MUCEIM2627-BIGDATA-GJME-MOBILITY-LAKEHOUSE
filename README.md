@@ -148,6 +148,17 @@ ORDER BY viajes DESC
 LIMIT 10;
 ```
 
+### Un polígono y unas fechas
+
+Responde a una zona dibujada en WKT (longitud latitud) y un periodo:
+
+```bash
+python scripts/poligono.py "POLYGON((-4.6 36.6, -4.3 36.6, -4.3 36.8, -4.6 36.8, -4.6 36.6))" 2023-03-09 2023-03-15
+```
+
+Lee el lake de `config/lake.toml`. Airflow carga en otro, `data/lakehouse_airflow`: para leer ese,
+añade `--lake data/lakehouse_airflow`.
+
 ## 5. Tests
 
 ```bash
