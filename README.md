@@ -157,7 +157,7 @@ python scripts/poligono.py "POLYGON((-4.6 36.6, -4.3 36.6, -4.3 36.8, -4.6 36.8,
 ```
 
 Lee el lake de `config/lake.toml`. Airflow carga en otro, `data/lakehouse_airflow`: para leer ese,
-añade `--lake data/lakehouse_airflow`.
+añade `--lake data/lakehouse_airflow`. Si faltan días por cargar, avisa de cuáles y responde con los que hay.
 
 ## 5. Tests
 

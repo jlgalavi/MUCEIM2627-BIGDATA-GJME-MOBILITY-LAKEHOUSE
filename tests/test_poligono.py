@@ -44,6 +44,13 @@ class PoligonoTest(unittest.TestCase):
         self.assertIn(f'Lake: {otra.resolve()}', salida)
         self.assertIn('Viajes por día y sentido', salida)
 
+    def test_avisa_de_los_dias_sin_cargar(self):
+        self.assertNotIn('AVISO', self.responder(ZONA, '2023-03-09', '2023-03-09'))
+        salida = self.responder(ZONA, '2023-03-07', '2023-03-12')
+        self.assertIn('AVISO: 5 días del periodo no están cargados y no se cuentan: '
+                      '2023-03-07 a 2023-03-08, 2023-03-10 a 2023-03-12', salida)
+        self.assertIn('Viajes por día y sentido', salida)
+
     def test_linea_de_comandos(self):
         # Un WKT con coordenadas negativas no se confunde con una opción.
         orden = [sys.executable, str(lake.RAIZ / 'scripts/poligono.py'), ZONA, '2023-03-09', '2023-03-09']

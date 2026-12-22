@@ -10,6 +10,7 @@ Lee el lake de config/lake.toml. Para leer otro, por ejemplo el que carga Airflo
 """
 import argparse
 from contextlib import closing
+from datetime import timedelta
 import time
 
 import lake
@@ -64,6 +65,22 @@ PREGUNTAS = {
 }
 
 
+def dias_sin_cargar(con, inicio, fin):
+    """Días del periodo que no tienen viajes en el lake, en tramos: '2023-03-16 a 2023-03-20'."""
+    cargados = {fila[0] for fila in con.execute(
+        'SELECT DISTINCT fecha_hora::DATE FROM silver.silver_viajes '
+        'WHERE fecha_hora >= ?::DATE AND fecha_hora < ?::DATE + 1', [inicio, fin]).fetchall()}
+    faltan = [dia for dia in lake.dias({'inicio': inicio, 'fin': fin}) if dia not in cargados]
+    tramos = []
+    for dia in faltan:
+        if tramos and dia - tramos[-1][1] == timedelta(days=1):
+            tramos[-1][1] = dia
+        else:
+            tramos.append([dia, dia])
+    textos = [str(a) if a == b else f'{a} a {b}' for a, b in tramos]
+    return len(faltan), ', '.join(textos[:5]) + (f' y {len(textos) - 5} tramos más' if len(textos) > 5 else '')
+
+
 def main(wkt, inicio, fin, carpeta=None):
     comienzo = time.perf_counter()
     config = lake.leer_config()
@@ -77,6 +94,9 @@ def main(wkt, inicio, fin, carpeta=None):
         con.execute(ZONAS, [wkt])
         if not con.execute('SELECT count(*) FROM zonas').fetchall()[0][0]:
             raise SystemExit('El polígono no toca ningún distrito. Revisa que sea longitud latitud.')
+        cuantos, cuales = dias_sin_cargar(con, inicio, fin)
+        if cuantos:
+            print(f'AVISO: {cuantos} días del periodo no están cargados y no se cuentan: {cuales}')
         con.execute(VIAJES, [inicio, fin])
         if not con.execute('SELECT count(*) FROM viajes').fetchall()[0][0]:
             raise SystemExit(f'No hay viajes cargados entre {inicio} y {fin}.')
