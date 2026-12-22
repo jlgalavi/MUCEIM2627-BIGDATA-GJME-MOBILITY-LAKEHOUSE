@@ -108,13 +108,19 @@ def leer_sql(fichero, **variables):
 # ---------------------------------------------------------------------------------------------
 # descargar
 # ---------------------------------------------------------------------------------------------
-def fuentes(config):
-    """Lo que se descarga: (dirección web, fichero dentro de la carpeta de datos)."""
+def fuentes(config, solo=None):
+    """Lo que se descarga: (dirección web, fichero dentro de la carpeta de datos).
+
+    solo='viajes' deja los ficheros de cada día; solo='comunes', los que valen para todos los días.
+    """
     lista = []
-    for dia in dias(config):
-        nombre = f'{dia:%Y%m%d}_Viajes_distritos.csv.gz'
-        lista.append((f'{MITMA}estudios_basicos/por-distritos/viajes/ficheros-diarios/{dia:%Y-%m}/{nombre}',
-                      f'mitma/viajes/{nombre}'))
+    if solo != 'comunes':
+        for dia in dias(config):
+            nombre = f'{dia:%Y%m%d}_Viajes_distritos.csv.gz'
+            lista.append((f'{MITMA}estudios_basicos/por-distritos/viajes/ficheros-diarios/{dia:%Y-%m}/{nombre}',
+                          f'mitma/viajes/{nombre}'))
+    if solo == 'viajes':
+        return lista
     # Un shapefile son 5 ficheros que van juntos.
     for extension in ('shp', 'shx', 'dbf', 'prj', 'cpg'):
         lista.append((f'{MITMA}zonificacion/zonificacion_distritos/zonificacion_distritos.{extension}',
@@ -128,8 +134,8 @@ def fuentes(config):
     return lista
 
 
-def descargar(config):
-    for url, nombre in fuentes(config):
+def descargar(config, solo=None):
+    for url, nombre in fuentes(config, solo):
         destino = config['datos'] / nombre
         if destino.exists():
             print('ya está  ', nombre)
@@ -756,8 +762,12 @@ if __name__ == '__main__':
     parser.add_argument('--recargar', action='store_true',
                         help='bronze: reprocesa los lotes seleccionados, incluidos los modificados o sin huella')
     parser.add_argument('--verificar-huellas', action='store_true', help='cobertura: compara SHA-256 con la última carga')
+    parser.add_argument('--solo', choices=['comunes', 'viajes'],
+                        help='descargar: solo los ficheros comunes o solo los viajes de cada día')
     argumentos = parser.parse_args()
     config = leer_config(argumentos.config)
+    if argumentos.solo and argumentos.paso != 'descargar':
+        parser.error('--solo se usa con descargar')
     if argumentos.verificar_huellas and argumentos.paso != 'cobertura':
         parser.error('--verificar-huellas se usa con cobertura')
     if argumentos.paso == 'bronze':
@@ -767,6 +777,8 @@ if __name__ == '__main__':
             parser.error('--fuente y --recargar se usan con bronze')
         if argumentos.paso == 'cobertura':
             cobertura(config, argumentos.verificar_huellas)
+        elif argumentos.paso == 'descargar':
+            descargar(config, argumentos.solo)
         else:
-            {'descargar': descargar, 'silver': silver, 'gold': gold,
+            {'silver': silver, 'gold': gold,
              'comprobar': comprobar, 'ui': ui}[argumentos.paso](config)

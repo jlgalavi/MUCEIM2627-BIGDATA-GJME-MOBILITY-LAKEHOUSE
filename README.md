@@ -74,6 +74,9 @@ la relación INE–MITMA y los CSV del INE. Los ficheros existentes se conservan
 python scripts/lake.py descargar
 ```
 
+Con `--solo comunes` baja solo lo que vale para todos los días y con `--solo viajes`, los viajes de cada día.
+Airflow lo usa para bajar varios días a la vez sin que choquen en los ficheros comunes.
+
 AEMET se obtiene con la API o se copia del Drive del grupo. Genera el calendario a partir
 del BOE antes de cargar Bronze.
 El procedimiento para generar el calendario está en la [guía de Bronze](docs/bronze.md).

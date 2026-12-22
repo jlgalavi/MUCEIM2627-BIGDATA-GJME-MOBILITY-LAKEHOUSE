@@ -51,10 +51,16 @@ def movilidad():
             raise ValueError('fin debe ser igual o posterior a inicio')
         return [str(inicio + timedelta(days=n)) for n in range((fin - inicio).days + 1)]
 
-    # Descargar no escribe en el lake: puede ir en paralelo.
+    # Los ficheros comunes (zonas, INE...) se bajan una sola vez, antes que los días. Si cada día
+    # los bajara por su cuenta, varias tareas escribirían a la vez el mismo fichero.
+    @task
+    def descargar_comunes():
+        ejecutar('lake.py', 'descargar', '--solo', 'comunes')
+
+    # Descargar no escribe en el lake: los días pueden ir en paralelo.
     @task(max_active_tis_per_dagrun=3)
     def descargar(dia):
-        ejecutar('lake.py', 'descargar', inicio=dia, fin=dia)
+        ejecutar('lake.py', 'descargar', '--solo', 'viajes', inicio=dia, fin=dia)
 
     # Escribir va de uno en uno: DuckLake no deja borrar y añadir a la vez en la misma tabla.
     @task(max_active_tis_per_dagrun=1)
@@ -83,7 +89,7 @@ def movilidad():
         ejecutar('clustering.py')
 
     fechas = dias()
-    chain(descargar.expand(dia=fechas), bronze_referencia.expand(tabla=REFERENCIAS),
+    chain(descargar_comunes(), descargar.expand(dia=fechas), bronze_referencia.expand(tabla=REFERENCIAS),
           bronze_dia.expand(dia=fechas), silver(), comprobar(), gold(), clusteres())
 
 

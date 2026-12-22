@@ -5,14 +5,18 @@ se ejecutan bronze, silver y comprobar, y se miran los resultados a mano.
 
     python -m unittest discover tests
 """
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 from datetime import date
 import gzip
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 from pathlib import Path
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -395,6 +399,41 @@ class LakeTest(unittest.TestCase):
         escribir(self.datos / relativa, 'distinto')
         archivo, _ = lake.manifiesto(self.datos, [relativa])
         self.assertIsNone(archivo[0]['descargado_en'])
+
+    def test_descargas_de_varios_dias_a_la_vez(self):
+        # Como en Airflow: primero los ficheros comunes, después tres días en paralelo.
+        pedidos = []
+
+        class Servidor(BaseHTTPRequestHandler):
+            def do_GET(self):
+                pedidos.append(self.path)
+                time.sleep(0.05)
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(self.path.encode())
+
+            def log_message(self, *_):
+                pass
+
+        servidor = ThreadingHTTPServer(('127.0.0.1', 0), Servidor)
+        threading.Thread(target=servidor.serve_forever, daemon=True).start()
+        base = f'http://127.0.0.1:{servidor.server_port}/'
+        datos = self.datos.with_name('DESCARGAS')
+        dias = [{'inicio': dia, 'fin': dia, 'datos': datos} for dia in ('2023-03-09', '2023-03-10', '2023-03-11')]
+        try:
+            with patch.object(lake, 'MITMA', base), patch.object(lake, 'INE', base), redirect_stdout(io.StringIO()):
+                lake.descargar(dias[0], 'comunes')
+                self.assertFalse((datos / 'mitma/viajes').exists())
+                with ThreadPoolExecutor(3) as tareas:
+                    list(tareas.map(lambda config: lake.descargar(config, 'viajes'), dias))
+                esperadas = {nombre for config in dias for _, nombre in lake.fuentes(config)}
+        finally:
+            servidor.shutdown()
+            servidor.server_close()
+        self.assertEqual(len(esperadas), 9 + 3)
+        self.assertEqual(len(pedidos), len(set(pedidos)))  # nada se pide dos veces
+        self.assertEqual({f.relative_to(datos).as_posix() for f in datos.rglob('*')
+                          if f.is_file() and not f.name.endswith('.descarga.json')}, esperadas)
 
     def test_recupera_tabla_y_particion_auditadas(self):
         self.config['fin'] = '2023-03-10'
